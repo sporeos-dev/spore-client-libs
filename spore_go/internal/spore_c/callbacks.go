@@ -11,6 +11,8 @@ package sporec
 extern spore_handler_t* registerRequestHandler(spore_client_t* c);
 extern spore_handler_t* registerResponseHandler(spore_client_t* c);
 extern spore_handler_t* registerStreamHandler(spore_client_t* c);
+extern spore_handler_t* registerStreamOpenHandler(spore_client_t* c);
+extern spore_handler_t* registerStreamCloseHandler(spore_client_t* c);
 extern spore_handler_t* registerWitnessHandler(spore_client_t* c);
 extern spore_handler_t* registerPublishHandler(spore_client_t* c);
 extern spore_handler_t* registerParseErrorHandler(spore_client_t* c);
@@ -24,7 +26,7 @@ import (
 
 type RequestHandler func(c *Client, r *Request)
 type ResponseHandler func(c *Client, r *Response, e *ResponseError)
-type StreamHandler func(c *Client, handle, field, text string)
+type StreamHandler func(c *Client, handle, command, field, text, raw string)
 type WitnessHandler func(c *Client, w *Witness)
 type PublishHandler func(c *Client, p *Publish)
 type ParseErrorHandler func(c *Client, code, what, raw string)
@@ -35,6 +37,8 @@ const (
 	requestHandlerType handlerType = iota
 	responseHandlerType
 	streamHandlerType
+	streamOpenHandlerType
+	streamCloseHandlerType
 	witnessHandlerType
 	publishHandlerType
 	parseErrorHandlerType
@@ -50,20 +54,24 @@ var (
 	handlersMu    sync.Mutex
 	nextHandlerID uint64
 
-	requestHandlers    = make(map[uintptr]map[uint64]RequestHandler)
-	responseHandlers   = make(map[uintptr]map[uint64]ResponseHandler)
-	streamHandlers     = make(map[uintptr]map[uint64]StreamHandler)
-	witnessHandlers    = make(map[uintptr]map[uint64]WitnessHandler)
-	publishHandlers    = make(map[uintptr]map[uint64]PublishHandler)
-	parseErrorHandlers = make(map[uintptr]map[uint64]ParseErrorHandler)
-	readyHandlers      = make(map[uintptr]ReadyHandler)
+	requestHandlers     = make(map[uintptr]map[uint64]RequestHandler)
+	responseHandlers    = make(map[uintptr]map[uint64]ResponseHandler)
+	streamHandlers      = make(map[uintptr]map[uint64]StreamHandler)
+	streamOpenHandlers  = make(map[uintptr]map[uint64]StreamHandler)
+	streamCloseHandlers = make(map[uintptr]map[uint64]StreamHandler)
+	witnessHandlers     = make(map[uintptr]map[uint64]WitnessHandler)
+	publishHandlers     = make(map[uintptr]map[uint64]PublishHandler)
+	parseErrorHandlers  = make(map[uintptr]map[uint64]ParseErrorHandler)
+	readyHandlers       = make(map[uintptr]ReadyHandler)
 
-	requestBridges    = make(map[uintptr]*C.spore_handler_t)
-	responseBridges   = make(map[uintptr]*C.spore_handler_t)
-	streamBridges     = make(map[uintptr]*C.spore_handler_t)
-	witnessBridges    = make(map[uintptr]*C.spore_handler_t)
-	publishBridges    = make(map[uintptr]*C.spore_handler_t)
-	parseErrorBridges = make(map[uintptr]*C.spore_handler_t)
+	requestBridges     = make(map[uintptr]*C.spore_handler_t)
+	responseBridges    = make(map[uintptr]*C.spore_handler_t)
+	streamBridges      = make(map[uintptr]*C.spore_handler_t)
+	streamOpenBridges  = make(map[uintptr]*C.spore_handler_t)
+	streamCloseBridges = make(map[uintptr]*C.spore_handler_t)
+	witnessBridges     = make(map[uintptr]*C.spore_handler_t)
+	publishBridges     = make(map[uintptr]*C.spore_handler_t)
+	parseErrorBridges  = make(map[uintptr]*C.spore_handler_t)
 )
 
 func key(c *Client) uintptr { return uintptr(unsafe.Pointer(c)) }
@@ -101,21 +109,37 @@ func goResponseBridge(c *C.spore_client_t, r *C.spore_response_t, e *C.spore_res
 
 //export goStreamBridge
 func goStreamBridge(c *C.spore_client_t, stream *C.spore_stream_t) {
-	handle := C.GoString(C.spore_stream_get_handle(stream))
-	field := C.GoString(C.spore_stream_get_field(stream))
-	text := getRaw(func(size *C.size_t) *C.char { return C.spore_stream_get_text(stream, size) })
-	dispatchStream(c, handle, field, text)
+	dispatchStreamEvent(c, stream, streamHandlers)
 }
 
-func dispatchStream(c *Client, handle, field, text string) {
+//export goStreamOpenBridge
+func goStreamOpenBridge(c *C.spore_client_t, stream *C.spore_stream_t) {
+	dispatchStreamEvent(c, stream, streamOpenHandlers)
+}
+
+//export goStreamCloseBridge
+func goStreamCloseBridge(c *C.spore_client_t, stream *C.spore_stream_t) {
+	dispatchStreamEvent(c, stream, streamCloseHandlers)
+}
+
+func dispatchStreamEvent(c *Client, stream *Stream, registrations map[uintptr]map[uint64]StreamHandler) {
+	handle := C.GoString(C.spore_stream_get_handle(stream))
+	command := C.GoString(C.spore_stream_get_command(stream))
+	field := C.GoString(C.spore_stream_get_field(stream))
+	text := getRaw(func(size *C.size_t) *C.char { return C.spore_stream_get_text(stream, size) })
+	raw := C.GoString(C.spore_stream_get_raw(stream))
+	dispatchStream(c, registrations, handle, command, field, text, raw)
+}
+
+func dispatchStream(c *Client, registrations map[uintptr]map[uint64]StreamHandler, handle, command, field, text, raw string) {
 	handlersMu.Lock()
-	handlers := make([]StreamHandler, 0, len(streamHandlers[key(c)]))
-	for _, fn := range streamHandlers[key(c)] {
+	handlers := make([]StreamHandler, 0, len(registrations[key(c)]))
+	for _, fn := range registrations[key(c)] {
 		handlers = append(handlers, fn)
 	}
 	handlersMu.Unlock()
 	for _, fn := range handlers {
-		fn(c, handle, field, text)
+		fn(c, handle, command, field, text, raw)
 	}
 }
 
@@ -185,23 +209,39 @@ func ClientOnResponse(c *Client, fn ResponseHandler) *Handler {
 }
 
 func ClientOnStream(c *Client, fn StreamHandler) *Handler {
+	return clientOnStream(c, fn, streamHandlerType, streamHandlers, streamBridges,
+		func(c *Client) *C.spore_handler_t { return C.registerStreamHandler(c) })
+}
+
+func ClientOnStreamOpen(c *Client, fn StreamHandler) *Handler {
+	return clientOnStream(c, fn, streamOpenHandlerType, streamOpenHandlers, streamOpenBridges,
+		func(c *Client) *C.spore_handler_t { return C.registerStreamOpenHandler(c) })
+}
+
+func ClientOnStreamClose(c *Client, fn StreamHandler) *Handler {
+	return clientOnStream(c, fn, streamCloseHandlerType, streamCloseHandlers, streamCloseBridges,
+		func(c *Client) *C.spore_handler_t { return C.registerStreamCloseHandler(c) })
+}
+
+func clientOnStream(c *Client, fn StreamHandler, kind handlerType, registrations map[uintptr]map[uint64]StreamHandler,
+	bridges map[uintptr]*C.spore_handler_t, register func(*Client) *C.spore_handler_t) *Handler {
 	if c == nil || fn == nil {
 		return nil
 	}
 	handlersMu.Lock()
 	defer handlersMu.Unlock()
 	clientKey := key(c)
-	if streamHandlers[clientKey] == nil {
-		bridge := C.registerStreamHandler(c)
+	if registrations[clientKey] == nil {
+		bridge := register(c)
 		if bridge == nil {
 			return nil
 		}
-		streamHandlers[clientKey] = make(map[uint64]StreamHandler)
-		streamBridges[clientKey] = bridge
+		registrations[clientKey] = make(map[uint64]StreamHandler)
+		bridges[clientKey] = bridge
 	}
 	id := nextID()
-	streamHandlers[clientKey][id] = fn
-	return &Handler{client: c, type_: streamHandlerType, id: id}
+	registrations[clientKey][id] = fn
+	return &Handler{client: c, type_: kind, id: id}
 }
 
 func ClientOnWitness(c *Client, fn WitnessHandler) *Handler {
@@ -292,16 +332,22 @@ func ClientOffHandler(c *Client, h *Handler) {
 			delete(responseHandlers, clientKey)
 			delete(responseBridges, clientKey)
 		}
-	case streamHandlerType:
-		handlers, ok := streamHandlers[clientKey]
+	case streamHandlerType, streamOpenHandlerType, streamCloseHandlerType:
+		registrations, bridges := streamHandlers, streamBridges
+		if h.type_ == streamOpenHandlerType {
+			registrations, bridges = streamOpenHandlers, streamOpenBridges
+		} else if h.type_ == streamCloseHandlerType {
+			registrations, bridges = streamCloseHandlers, streamCloseBridges
+		}
+		handlers, ok := registrations[clientKey]
 		if !ok {
 			break
 		}
 		delete(handlers, h.id)
 		if len(handlers) == 0 {
-			C.spore_client_unregister_handler(c, streamBridges[clientKey])
-			delete(streamHandlers, clientKey)
-			delete(streamBridges, clientKey)
+			C.spore_client_unregister_handler(c, bridges[clientKey])
+			delete(registrations, clientKey)
+			delete(bridges, clientKey)
 		}
 	case witnessHandlerType:
 		handlers, ok := witnessHandlers[clientKey]
@@ -347,6 +393,8 @@ func clearClientHandlers(c *Client) {
 	delete(requestHandlers, clientKey)
 	delete(responseHandlers, clientKey)
 	delete(streamHandlers, clientKey)
+	delete(streamOpenHandlers, clientKey)
+	delete(streamCloseHandlers, clientKey)
 	delete(witnessHandlers, clientKey)
 	delete(publishHandlers, clientKey)
 	delete(parseErrorHandlers, clientKey)
@@ -354,6 +402,8 @@ func clearClientHandlers(c *Client) {
 	delete(requestBridges, clientKey)
 	delete(responseBridges, clientKey)
 	delete(streamBridges, clientKey)
+	delete(streamOpenBridges, clientKey)
+	delete(streamCloseBridges, clientKey)
 	delete(witnessBridges, clientKey)
 	delete(publishBridges, clientKey)
 	delete(parseErrorBridges, clientKey)

@@ -27,6 +27,13 @@ namespace spore
         return streamText;
     }
 
+    std::vector<const char*>& message::getStreamFields()
+    {
+        streamFieldsC.clear();
+        for (const auto& field : streamFields) streamFieldsC.push_back(field.c_str());
+        return streamFieldsC;
+    }
+
     std::vector<spore_arg_t>& message::getArgs()
     {
         argsC.clear();
@@ -59,6 +66,17 @@ namespace spore
     void message::setStreamText(std::string_view text)
     {
         streamText = text;
+    }
+
+    void message::addStreamField(std::string_view field)
+    {
+        streamFields.emplace_back(field);
+    }
+
+    void message::clearStreamFields()
+    {
+        streamFields.clear();
+        streamFieldsC.clear();
     }
 
     void message::addArg(std::string_view key, std::string_view value)

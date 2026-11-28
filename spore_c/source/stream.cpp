@@ -20,7 +20,7 @@ namespace
 
     bool validToken(std::string_view value)
     {
-        if (value.empty() || value.find_first_of("\0:<>=\"'[{", 0, 9) != std::string_view::npos)
+        if (value.empty() || value.find_first_of(":<>=\"'[]{}|") != std::string_view::npos)
             return false;
         for (unsigned char c : value)
             if (c < 128 && std::isspace(c))
@@ -60,32 +60,17 @@ namespace
     {
         return {s.data(), s.size()};
     }
-}
 
-spore_stream_result_t spore_stream_send_start(spore_client_t* client,
-                                              spore_string_view_t handle,
-                                              spore_string_view_t command,
-                                              const spore_string_view_t* fields,
-                                              size_t count)
-{
-    std::string frame;
-    if (!client || prefix(handle, command, frame) != SPORE_STREAM_OK || !fields || count == 0)
-        return SPORE_STREAM_INVALID_ARGUMENT;
-    std::set<std::string> seen;
-    for (size_t i = 0; i < count; ++i)
+    bool validField(std::string_view field)
     {
-        std::string_view field;
-        if (!view(fields[i], field) || !validToken(field) || !seen.insert(std::string(field)).second)
-            return SPORE_STREAM_INVALID_ARGUMENT;
-        frame += " " + std::string(field) + "=<<";
+        return validToken(field) && field != "capture" && field != "cast" && field != "code" &&
+               field != "what" && field != "ok" && field != "error" && field != "cancelled" &&
+               field.substr(0, 6) != "spore.";
     }
-    return send(client, frame);
 }
 
-spore_stream_result_t spore_stream_send_chunk(spore_client_t* client,
-                                              spore_string_view_t handle,
-                                              spore_string_view_t field,
-                                              spore_string_view_t text)
+static spore_stream_result_t sendChunk(spore_client_t* client, spore_string_view_t handle,
+                                       spore_string_view_t field, spore_string_view_t text)
 {
     std::string frame;
     std::string_view contents;
@@ -106,9 +91,8 @@ spore_stream_result_t spore_stream_send_chunk(spore_client_t* client,
     return send(client, frame);
 }
 
-spore_stream_result_t spore_stream_send_close(spore_client_t* client,
-                                              spore_string_view_t handle,
-                                              spore_string_view_t field)
+static spore_stream_result_t sendClose(spore_client_t* client, spore_string_view_t handle,
+                                       spore_string_view_t field)
 {
     std::string frame;
     if (!client || prefix(handle, field, frame) != SPORE_STREAM_OK)
@@ -118,20 +102,28 @@ spore_stream_result_t spore_stream_send_close(spore_client_t* client,
 
 namespace spore
 {
-    Stream::Stream(std::string_view handle, std::string_view field, std::string_view text)
-        : handle(handle), field(field), text(text)
+    Stream::Stream(std::string_view handle, std::string_view field, std::string_view text,
+                   std::string_view command, std::string_view raw)
+        : handle(handle), command(command), field(field), text(text), raw(raw)
     {
     }
 
     Stream::Stream(spore_client_t* client, std::string_view handle, std::string_view command,
-                   std::string_view field)
-        : client(client), handle(handle), command(command), field(field)
+                   const std::vector<std::string>& names)
+        : client(client), handle(handle), command(command), fieldNames(names)
     {
+        for (const auto& name : names)
+            fields.emplace(name, false);
     }
 
     std::string_view Stream::getHandle() const
     {
         return handle;
+    }
+
+    std::string_view Stream::getCommand() const
+    {
+        return command;
     }
 
     std::string_view Stream::getField() const
@@ -144,25 +136,40 @@ namespace spore
         return text;
     }
 
-    spore_stream_result_t Stream::start()
+    std::string_view Stream::getRaw() const
     {
-        auto f = toView(field);
-        return spore_stream_send_start(client, toView(handle), toView(command), &f, 1);
+        return raw;
     }
 
-    spore_stream_result_t Stream::chunk(spore_string_view_t data)
+    spore_stream_result_t Stream::start()
+    {
+        std::string frame;
+        if (prefix(toView(handle), toView(command), frame) != SPORE_STREAM_OK)
+            return SPORE_STREAM_INVALID_ARGUMENT;
+        for (const auto& name : fieldNames)
+            frame += " " + name + "=<<";
+        return send(client, frame);
+    }
+
+    spore_stream_result_t Stream::chunk(spore_string_view_t name, spore_string_view_t data)
     {
         std::lock_guard<std::mutex> lk(mu);
         if (sendError != SPORE_STREAM_OK)
             return sendError;
         if (ended)
             return SPORE_STREAM_CLOSED;
-        std::string_view contents;
-        if (!view(data, contents))
+        std::string_view fieldText, contents;
+        if (!view(name, fieldText) || !validField(fieldText) || !view(data, contents))
             return SPORE_STREAM_INVALID_ARGUMENT;
-        auto result = spore_stream_send_chunk(client, toView(handle), toView(field), data);
+        auto it = fields.find(std::string(fieldText));
+        if (it == fields.end() || it->second)
+            return SPORE_STREAM_INVALID_STATE;
+        auto result = sendChunk(client, toView(handle), name, data);
         if (result == SPORE_STREAM_OK)
+        {
+            field = fieldText;
             text = contents;
+        }
         else if (result == SPORE_STREAM_SEND_FAILED || result == SPORE_STREAM_NOT_CONNECTED)
             sendError = result;
         return result;
@@ -170,9 +177,7 @@ namespace spore
 
     spore_stream_result_t Stream::finish(const char* response)
     {
-        auto result = spore_stream_send_close(client, toView(handle), toView(field));
-        if (result == SPORE_STREAM_OK)
-            result = send(client, response);
+        auto result = send(client, response);
         if (result == SPORE_STREAM_OK)
             ended = true;
         else
@@ -180,13 +185,37 @@ namespace spore
         return result;
     }
 
-    spore_stream_result_t Stream::close()
+    spore_stream_result_t Stream::close(spore_string_view_t name)
     {
         std::lock_guard<std::mutex> lk(mu);
         if (sendError != SPORE_STREAM_OK)
             return sendError;
         if (ended)
             return SPORE_STREAM_CLOSED;
+        std::string_view fieldText;
+        if (!view(name, fieldText) || !validField(fieldText))
+            return SPORE_STREAM_INVALID_ARGUMENT;
+        auto it = fields.find(std::string(fieldText));
+        if (it == fields.end() || it->second)
+            return SPORE_STREAM_INVALID_STATE;
+        auto result = sendClose(client, toView(handle), name);
+        if (result == SPORE_STREAM_OK)
+            it->second = true;
+        else
+            sendError = result;
+        return result;
+    }
+
+    spore_stream_result_t Stream::complete()
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (sendError != SPORE_STREAM_OK)
+            return sendError;
+        if (ended)
+            return SPORE_STREAM_CLOSED;
+        for (const auto& entry : fields)
+            if (!entry.second)
+                return SPORE_STREAM_INVALID_STATE;
         Response response;
         response.setHandle(handle);
         response.setCommand(command);
@@ -217,17 +246,26 @@ namespace spore
 
 spore_stream_result_t spore_stream_open(spore_client_t* client,
                                          const spore_request_t* request,
-                                         spore_string_view_t field,
+                                         const spore_string_view_t* fields,
+                                         size_t count,
                                          spore_stream_t** out)
 {
     if (!out)
         return SPORE_STREAM_INVALID_ARGUMENT;
     *out = nullptr;
-    std::string_view fieldText;
-    if (!client || !request || !view(field, fieldText) || !validToken(fieldText))
+    if (!client || !request || !fields || count == 0)
         return SPORE_STREAM_INVALID_ARGUMENT;
+    std::vector<std::string> names;
+    std::set<std::string> seen;
+    for (size_t i = 0; i < count; ++i)
+    {
+        std::string_view name;
+        if (!view(fields[i], name) || !validField(name) || !seen.insert(std::string(name)).second)
+            return SPORE_STREAM_INVALID_ARGUMENT;
+        names.emplace_back(name);
+    }
     auto* stream = new spore_stream_t{spore::Stream(
-        client, request->request.getHandle(), request->request.getCommand(), fieldText)};
+        client, request->request.getHandle(), request->request.getCommand(), names)};
     auto result = stream->stream.start();
     if (result != SPORE_STREAM_OK)
     {
@@ -238,14 +276,20 @@ spore_stream_result_t spore_stream_open(spore_client_t* client,
     return SPORE_STREAM_OK;
 }
 
-spore_stream_result_t spore_stream_chunk(spore_stream_t* stream, spore_string_view_t text)
+spore_stream_result_t spore_stream_chunk(spore_stream_t* stream, spore_string_view_t field,
+                                         spore_string_view_t text)
 {
-    return stream ? stream->stream.chunk(text) : SPORE_STREAM_INVALID_ARGUMENT;
+    return stream ? stream->stream.chunk(field, text) : SPORE_STREAM_INVALID_ARGUMENT;
 }
 
-spore_stream_result_t spore_stream_close(spore_stream_t* stream)
+spore_stream_result_t spore_stream_close(spore_stream_t* stream, spore_string_view_t field)
 {
-    return stream ? stream->stream.close() : SPORE_STREAM_INVALID_ARGUMENT;
+    return stream ? stream->stream.close(field) : SPORE_STREAM_INVALID_ARGUMENT;
+}
+
+spore_stream_result_t spore_stream_complete(spore_stream_t* stream)
+{
+    return stream ? stream->stream.complete() : SPORE_STREAM_INVALID_ARGUMENT;
 }
 
 spore_stream_result_t spore_stream_fail(spore_stream_t* stream,

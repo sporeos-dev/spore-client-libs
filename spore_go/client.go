@@ -182,12 +182,40 @@ func (c *Client) OnResponse(fn func(*response.Response, *response.ResponseError)
 // The final response goes to OnResponse, or to the waiting SendRequestAndWait call.
 // Like other handlers, it runs on the listener and must not call SendRequestAndWait.
 // It returns nil if fn is nil or the handler cannot be registered.
-func (c *Client) OnStream(fn func(*ResponseStream)) *Handler {
+func (c *Client) OnStream(fn func(IStream)) *Handler {
 	if fn == nil {
 		return nil
 	}
-	h := sporec.ClientOnStream(c.h, func(_ *sporec.Client, handle, field, text string) {
-		fn(&ResponseStream{handle: handle, field: field, text: text})
+	h := sporec.ClientOnStream(c.h, func(_ *sporec.Client, handle, command, field, text, raw string) {
+		fn(&Stream{handle: handle, command: command, field: field, text: text, raw: raw})
+	})
+	if h == nil {
+		return nil
+	}
+	return &Handler{h: h}
+}
+
+// OnStreamOpen receives one event per declared field.
+func (c *Client) OnStreamOpen(fn func(IStreamOpen)) *Handler {
+	if fn == nil {
+		return nil
+	}
+	h := sporec.ClientOnStreamOpen(c.h, func(_ *sporec.Client, handle, command, field, text, raw string) {
+		fn(&Stream{handle: handle, command: command, field: field, text: text, raw: raw})
+	})
+	if h == nil {
+		return nil
+	}
+	return &Handler{h: h}
+}
+
+// OnStreamClose receives a field's close event, not the final response.
+func (c *Client) OnStreamClose(fn func(IStreamClose)) *Handler {
+	if fn == nil {
+		return nil
+	}
+	h := sporec.ClientOnStreamClose(c.h, func(_ *sporec.Client, handle, command, field, text, raw string) {
+		fn(&Stream{handle: handle, command: command, field: field, text: text, raw: raw})
 	})
 	if h == nil {
 		return nil

@@ -12,6 +12,13 @@ namespace
     {
         return {s.data(), s.size()};
     }
+
+    spore_stream_result_t open(spore_client_t* client, spore_request_t* request,
+                               std::initializer_list<spore_string_view_t> fields,
+                               spore_stream_t** out)
+    {
+        return spore_stream_open(client, request, fields.begin(), fields.size(), out);
+    }
 }
 
 TEST(ResponseStreamInput, ReportsInvalidAndDisconnected)
@@ -21,10 +28,10 @@ TEST(ResponseStreamInput, ReportsInvalidAndDisconnected)
     spore_request_set_handle(req, "h");
     spore_request_set_command(req, "alias.run");
     spore_stream_t* stream = nullptr;
-    EXPECT_EQ(spore_stream_open(client, req, v("bad field"), &stream),
+    EXPECT_EQ(open(client, req, {v("bad field")}, &stream),
               SPORE_STREAM_INVALID_ARGUMENT);
     EXPECT_EQ(stream, nullptr);
-    EXPECT_EQ(spore_stream_open(client, req, v("output"), &stream),
+    EXPECT_EQ(open(client, req, {v("output")}, &stream),
               SPORE_STREAM_NOT_CONNECTED);
     EXPECT_EQ(stream, nullptr);
     spore_request_destroy(req);
@@ -82,13 +89,15 @@ namespace
 TEST_F(ResponseStreamSocket, CompletesOnceAndCopiesRequest)
 {
     spore_stream_t* stream = nullptr;
-    ASSERT_EQ(spore_stream_open(client, req, v("output"), &stream), SPORE_STREAM_OK);
+    ASSERT_EQ(open(client, req, {v("output")}, &stream), SPORE_STREAM_OK);
     spore_request_destroy(req);
     req = nullptr;
-    EXPECT_EQ(spore_stream_chunk(stream, v("  \"<<\" >> \\n\r\n\t ")), SPORE_STREAM_OK);
-    EXPECT_EQ(spore_stream_close(stream), SPORE_STREAM_OK);
-    EXPECT_EQ(spore_stream_chunk(stream, v("late")), SPORE_STREAM_CLOSED);
-    EXPECT_EQ(spore_stream_close(stream), SPORE_STREAM_CLOSED);
+    EXPECT_EQ(spore_stream_chunk(stream, v("output"), v("  \"<<\" >> \\n\r\n\t ")), SPORE_STREAM_OK);
+    EXPECT_EQ(spore_stream_close(stream, v("output")), SPORE_STREAM_OK);
+    EXPECT_EQ(spore_stream_complete(stream), SPORE_STREAM_OK);
+    EXPECT_EQ(spore_stream_chunk(stream, v("output"), v("late")), SPORE_STREAM_CLOSED);
+    EXPECT_EQ(spore_stream_close(stream, v("output")), SPORE_STREAM_CLOSED);
+    EXPECT_EQ(spore_stream_complete(stream), SPORE_STREAM_CLOSED);
     EXPECT_EQ(spore_stream_fail(stream, v("Execution"), v("late")), SPORE_STREAM_CLOSED);
     EXPECT_EQ(readLine(), "~h:alias.run output=<<");
     EXPECT_EQ(readLine(), R"(~h:output<<   "<<" >> \\n\r\n\t )");
@@ -100,20 +109,21 @@ TEST_F(ResponseStreamSocket, CompletesOnceAndCopiesRequest)
 TEST_F(ResponseStreamSocket, AccessorsExposeTheMostRecentlySentChunk)
 {
     spore_stream_t* stream = nullptr;
-    ASSERT_EQ(spore_stream_open(client, req, v("output"), &stream), SPORE_STREAM_OK);
+    ASSERT_EQ(open(client, req, {v("output")}, &stream), SPORE_STREAM_OK);
     EXPECT_STREQ(spore_stream_get_handle(stream), "h");
-    EXPECT_STREQ(spore_stream_get_field(stream), "output");
 
     size_t size = 0;
     ASSERT_NE(spore_stream_get_text(stream, &size), nullptr);
     EXPECT_EQ(size, 0u);
-    ASSERT_EQ(spore_stream_chunk(stream, v("first\n")), SPORE_STREAM_OK);
+    ASSERT_EQ(spore_stream_chunk(stream, v("output"), v("first\n")), SPORE_STREAM_OK);
+    EXPECT_STREQ(spore_stream_get_field(stream), "output");
     const std::string nul("bad\0text", 8);
-    EXPECT_EQ(spore_stream_chunk(stream, v(nul)), SPORE_STREAM_INVALID_ARGUMENT);
+    EXPECT_EQ(spore_stream_chunk(stream, v("output"), v(nul)), SPORE_STREAM_INVALID_ARGUMENT);
     const char* text = spore_stream_get_text(stream, &size);
     ASSERT_NE(text, nullptr);
     EXPECT_EQ(std::string(text, size), "first\n");
-    ASSERT_EQ(spore_stream_close(stream), SPORE_STREAM_OK);
+    ASSERT_EQ(spore_stream_close(stream, v("output")), SPORE_STREAM_OK);
+    ASSERT_EQ(spore_stream_complete(stream), SPORE_STREAM_OK);
     EXPECT_EQ(readLine(), "~h:alias.run output=<<");
     EXPECT_EQ(readLine(), R"(~h:output<< first\n)");
     EXPECT_EQ(readLine(), "~h:output>>");
@@ -121,15 +131,14 @@ TEST_F(ResponseStreamSocket, AccessorsExposeTheMostRecentlySentChunk)
     spore_stream_destroy(stream);
 }
 
-TEST_F(ResponseStreamSocket, FailureClosesFieldAndPreservesOutput)
+TEST_F(ResponseStreamSocket, FailureLeavesUnfinishedFieldOpen)
 {
     spore_stream_t* stream = nullptr;
-    ASSERT_EQ(spore_stream_open(client, req, v("output"), &stream), SPORE_STREAM_OK);
-    ASSERT_EQ(spore_stream_chunk(stream, v("partial\n")), SPORE_STREAM_OK);
+    ASSERT_EQ(open(client, req, {v("output")}, &stream), SPORE_STREAM_OK);
+    ASSERT_EQ(spore_stream_chunk(stream, v("output"), v("partial\n")), SPORE_STREAM_OK);
     EXPECT_EQ(spore_stream_fail(stream, v("Execution"), v("failed\nretry")), SPORE_STREAM_OK);
     EXPECT_EQ(readLine(), "~h:alias.run output=<<");
     EXPECT_EQ(readLine(), R"(~h:output<< partial\n)");
-    EXPECT_EQ(readLine(), "~h:output>>");
     EXPECT_EQ(readLine(), R"(~h:alias.run error code=Execution what="failed\nretry" node_error)");
     spore_stream_destroy(stream);
 }
@@ -137,13 +146,14 @@ TEST_F(ResponseStreamSocket, FailureClosesFieldAndPreservesOutput)
 TEST_F(ResponseStreamSocket, RejectsInvalidInputAndRemainsOpen)
 {
     spore_stream_t* stream = nullptr;
-    ASSERT_EQ(spore_stream_open(client, req, v("output"), &stream), SPORE_STREAM_OK);
+    ASSERT_EQ(open(client, req, {v("output")}, &stream), SPORE_STREAM_OK);
     const std::string nul("bad\0text", 8);
-    EXPECT_EQ(spore_stream_chunk(stream, v(nul)), SPORE_STREAM_INVALID_ARGUMENT);
+    EXPECT_EQ(spore_stream_chunk(stream, v("output"), v(nul)), SPORE_STREAM_INVALID_ARGUMENT);
     EXPECT_EQ(spore_stream_fail(stream, v("bad code"), v("reason")), SPORE_STREAM_INVALID_ARGUMENT);
     EXPECT_EQ(spore_stream_fail(stream, v("Execution"), v(nul)), SPORE_STREAM_INVALID_ARGUMENT);
     EXPECT_EQ(spore_stream_fail(stream, v("Execution"), v("")), SPORE_STREAM_INVALID_ARGUMENT);
-    EXPECT_EQ(spore_stream_close(stream), SPORE_STREAM_OK);
+    EXPECT_EQ(spore_stream_close(stream, v("output")), SPORE_STREAM_OK);
+    EXPECT_EQ(spore_stream_complete(stream), SPORE_STREAM_OK);
     EXPECT_EQ(readLine(), "~h:alias.run output=<<");
     EXPECT_EQ(readLine(), "~h:output>>");
     EXPECT_EQ(readLine(), "~h:alias.run ok");
@@ -153,11 +163,11 @@ TEST_F(ResponseStreamSocket, RejectsInvalidInputAndRemainsOpen)
 TEST_F(ResponseStreamSocket, DisconnectionStopsFurtherOperations)
 {
     spore_stream_t* stream = nullptr;
-    ASSERT_EQ(spore_stream_open(client, req, v("output"), &stream), SPORE_STREAM_OK);
+    ASSERT_EQ(open(client, req, {v("output")}, &stream), SPORE_STREAM_OK);
     EXPECT_EQ(readLine(), "~h:alias.run output=<<");
     spore_client_disconnect(client);
-    EXPECT_EQ(spore_stream_chunk(stream, v("text")), SPORE_STREAM_NOT_CONNECTED);
-    EXPECT_EQ(spore_stream_close(stream), SPORE_STREAM_NOT_CONNECTED);
+    EXPECT_EQ(spore_stream_chunk(stream, v("output"), v("text")), SPORE_STREAM_NOT_CONNECTED);
+    EXPECT_EQ(spore_stream_close(stream, v("output")), SPORE_STREAM_NOT_CONNECTED);
     EXPECT_EQ(spore_stream_fail(stream, v("Execution"), v("reason")), SPORE_STREAM_NOT_CONNECTED);
     spore_stream_destroy(stream);
 }
@@ -165,12 +175,12 @@ TEST_F(ResponseStreamSocket, DisconnectionStopsFurtherOperations)
 TEST_F(ResponseStreamSocket, SendFailureIsReportedByTheStream)
 {
     spore_stream_t* stream = nullptr;
-    ASSERT_EQ(spore_stream_open(client, req, v("output"), &stream), SPORE_STREAM_OK);
+    ASSERT_EQ(open(client, req, {v("output")}, &stream), SPORE_STREAM_OK);
     EXPECT_EQ(readLine(), "~h:alias.run output=<<");
     close(peer);
     peer = -1;
-    EXPECT_EQ(spore_stream_chunk(stream, v("text")), SPORE_STREAM_SEND_FAILED);
-    EXPECT_EQ(spore_stream_close(stream), SPORE_STREAM_SEND_FAILED);
+    EXPECT_EQ(spore_stream_chunk(stream, v("output"), v("text")), SPORE_STREAM_SEND_FAILED);
+    EXPECT_EQ(spore_stream_close(stream, v("output")), SPORE_STREAM_SEND_FAILED);
     spore_stream_destroy(stream);
 }
 
@@ -178,15 +188,16 @@ TEST_F(ResponseStreamSocket, ConcurrentStreamsKeepFramesSeparate)
 {
     spore_stream_t* first = nullptr;
     spore_stream_t* second = nullptr;
-    ASSERT_EQ(spore_stream_open(client, req, v("output"), &first), SPORE_STREAM_OK);
+    ASSERT_EQ(open(client, req, {v("output")}, &first), SPORE_STREAM_OK);
     spore_request_set_handle(req, "other");
-    ASSERT_EQ(spore_stream_open(client, req, v("output"), &second), SPORE_STREAM_OK);
+    ASSERT_EQ(open(client, req, {v("output")}, &second), SPORE_STREAM_OK);
     std::atomic<bool> failed{false};
     auto write = [&failed](spore_stream_t* stream, const char* text) {
         for (int i = 0; i < 20; ++i)
-            if (spore_stream_chunk(stream, v(text)) != SPORE_STREAM_OK)
+            if (spore_stream_chunk(stream, v("output"), v(text)) != SPORE_STREAM_OK)
                 failed = true;
-        if (spore_stream_close(stream) != SPORE_STREAM_OK)
+        if (spore_stream_close(stream, v("output")) != SPORE_STREAM_OK ||
+            spore_stream_complete(stream) != SPORE_STREAM_OK)
             failed = true;
     };
     std::thread a(write, first, "first");
@@ -219,19 +230,36 @@ TEST_F(ResponseStreamSocket, ConcurrentStreamsKeepFramesSeparate)
     spore_stream_destroy(second);
 }
 
-TEST_F(ResponseStreamSocket, LowLevelMultiFieldFrames)
+TEST_F(ResponseStreamSocket, MultiFieldLifecycle)
 {
-    spore_string_view_t fields[] = {v("output"), v("log")};
-    EXPECT_EQ(spore_stream_send_start(client, v("h"), v("alias.run"), fields, 2), SPORE_STREAM_OK);
-    EXPECT_EQ(spore_stream_send_chunk(client, v("h"), v("log"), v("message\n")), SPORE_STREAM_OK);
-    EXPECT_EQ(spore_stream_send_close(client, v("h"), v("log")), SPORE_STREAM_OK);
+    spore_stream_t* stream = nullptr;
+    ASSERT_EQ(open(client, req, {v("output"), v("log")}, &stream), SPORE_STREAM_OK);
+    EXPECT_EQ(spore_stream_complete(stream), SPORE_STREAM_INVALID_STATE);
+    EXPECT_EQ(spore_stream_chunk(stream, v("unknown"), v("message")), SPORE_STREAM_INVALID_STATE);
+    EXPECT_EQ(spore_stream_close(stream, v("unknown")), SPORE_STREAM_INVALID_STATE);
+    EXPECT_EQ(spore_stream_chunk(stream, v("log"), v("message\n")), SPORE_STREAM_OK);
+    EXPECT_EQ(spore_stream_close(stream, v("log")), SPORE_STREAM_OK);
+    EXPECT_EQ(spore_stream_close(stream, v("log")), SPORE_STREAM_INVALID_STATE);
+    EXPECT_EQ(spore_stream_chunk(stream, v("log"), v("late")), SPORE_STREAM_INVALID_STATE);
+    EXPECT_EQ(spore_stream_complete(stream), SPORE_STREAM_INVALID_STATE);
+    EXPECT_EQ(spore_stream_close(stream, v("output")), SPORE_STREAM_OK);
+    EXPECT_EQ(spore_stream_complete(stream), SPORE_STREAM_OK);
     EXPECT_EQ(readLine(), "~h:alias.run output=<< log=<<");
     EXPECT_EQ(readLine(), R"(~h:log<< message\n)");
     EXPECT_EQ(readLine(), "~h:log>>");
-    fields[1] = fields[0];
-    EXPECT_EQ(spore_stream_send_start(client, v("h"), v("alias.run"), fields, 2),
+    EXPECT_EQ(readLine(), "~h:output>>");
+    EXPECT_EQ(readLine(), "~h:alias.run ok");
+    spore_stream_destroy(stream);
+}
+
+TEST_F(ResponseStreamSocket, RejectsInvalidFieldDeclarations)
+{
+    spore_stream_t* stream = nullptr;
+    for (auto name : {"capture", "cast", "code", "what", "error", "ok", "cancelled",
+                      "spore.time", "bad]field", "bad|field", "bad\xc2\xa0" "field"})
+        EXPECT_EQ(open(client, req, {v(name)}, &stream), SPORE_STREAM_INVALID_ARGUMENT);
+    EXPECT_EQ(open(client, req, {v("output"), v("output")}, &stream),
               SPORE_STREAM_INVALID_ARGUMENT);
-    EXPECT_EQ(spore_stream_send_close(client, v("h"), v("bad\xc2\xa0" "field")),
-              SPORE_STREAM_INVALID_ARGUMENT);
+    EXPECT_EQ(open(client, req, {}, &stream), SPORE_STREAM_INVALID_ARGUMENT);
 }
 #endif

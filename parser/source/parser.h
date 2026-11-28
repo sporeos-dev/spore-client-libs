@@ -23,6 +23,7 @@ namespace spore
             bool hasArgWhat = false;
             bool hasArgBody = false;
             bool malformedStreamChunk = false;
+            bool malformedStreamFrame = false;
         };
 
     private:
@@ -34,6 +35,7 @@ namespace spore
 
         void error(std::string_view code, std::string_view what);
         bool parseStreamChunk(std::string_view message, spore_message_t* hMessage);
+        bool parseStreamClose(std::string_view message, spore_message_t* hMessage);
 
     public:
         parser() = default;
@@ -59,6 +61,7 @@ namespace spore
             };
             std::string value;
             type_t type = type_t::NONE;
+            bool literal = false;
         };
 
         enum class inside

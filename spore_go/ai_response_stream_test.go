@@ -24,17 +24,12 @@ func TestOpenStreamReportsInvalidRequestAndSendFailure(t *testing.T) {
 	}
 }
 
-func TestLowLevelStreamInputReachesSharedValidation(t *testing.T) {
+func TestStreamInputReachesSharedValidation(t *testing.T) {
 	client := New("test.stream")
-	for _, fields := range [][]string{nil, {"output", "output"}, {"bad\nfield"}, {"bad\x00field"}} {
-		if err := client.SendResponseStart("h", "example.run", fields...); err == nil || !strings.Contains(err.Error(), "invalid") {
+	req := request.New("example.run", "h")
+	for _, fields := range [][]string{nil, {"output", "output"}, {"bad\nfield"}, {"bad\x00field"}, {"capture"}, {"spore.time"}} {
+		if _, err := client.OpenStream(req, fields...); err == nil || !strings.Contains(err.Error(), "invalid") {
 			t.Errorf("opening with fields %q = %v", fields, err)
 		}
-	}
-	if err := client.SendResponseChunk("h", "output", "a\x00b"); err == nil || !strings.Contains(err.Error(), "invalid") {
-		t.Errorf("chunk with NUL = %v", err)
-	}
-	if err := client.SendResponseClose("h", "output"); err == nil || !strings.Contains(err.Error(), "not connected") {
-		t.Errorf("closing on disconnected client = %v", err)
 	}
 }

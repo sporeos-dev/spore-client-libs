@@ -13,19 +13,19 @@ func TestStreamHandlersDispatchAndRemove(t *testing.T) {
 	defer ClientDestroy(client)
 
 	var first, second []string
-	h1 := ClientOnStream(client, func(_ *Client, handle, field, text string) {
+	h1 := ClientOnStream(client, func(_ *Client, handle, _, field, text, _ string) {
 		first = append(first, handle+":"+field+":"+text)
 	})
-	h2 := ClientOnStream(client, func(_ *Client, handle, field, text string) {
+	h2 := ClientOnStream(client, func(_ *Client, handle, _, field, text, _ string) {
 		second = append(second, handle+":"+field+":"+text)
 	})
 	if h1 == nil || h2 == nil {
 		t.Fatal("stream handler registration failed")
 	}
 
-	dispatchStream(client, "h1", "output", "first\n")
+	dispatchStream(client, streamHandlers, "h1", "", "output", "first\n", "")
 	ClientOffHandler(client, h1)
-	dispatchStream(client, "h2", "log", "  second\\x ")
+	dispatchStream(client, streamHandlers, "h2", "", "log", "  second\\x ", "")
 	if !reflect.DeepEqual(first, []string{"h1:output:first\n"}) {
 		t.Fatalf("removed handler received unexpected chunks: %q", first)
 	}
@@ -37,11 +37,11 @@ func TestStreamHandlersDispatchAndRemove(t *testing.T) {
 	if streamHandlers[key(client)] != nil || streamBridges[key(client)] != nil {
 		t.Fatal("last removal did not clear stream registration")
 	}
-	h3 := ClientOnStream(client, func(_ *Client, _, _, _ string) { second = append(second, "again") })
+	h3 := ClientOnStream(client, func(_ *Client, _, _, _, _, _ string) { second = append(second, "again") })
 	if h3 == nil {
 		t.Fatal("stream handler re-registration failed")
 	}
-	dispatchStream(client, "h3", "output", "")
+	dispatchStream(client, streamHandlers, "h3", "", "output", "", "")
 	if second[len(second)-1] != "again" {
 		t.Fatalf("re-registered handler was not called: %q", second)
 	}
@@ -50,7 +50,7 @@ func TestStreamHandlersDispatchAndRemove(t *testing.T) {
 func TestStreamHandlerRejectsNilRegistration(t *testing.T) {
 	client := ClientCreate("test.stream.nil")
 	defer ClientDestroy(client)
-	if ClientOnStream(nil, func(*Client, string, string, string) {}) != nil ||
+	if ClientOnStream(nil, func(*Client, string, string, string, string, string) {}) != nil ||
 		ClientOnStream(client, nil) != nil {
 		t.Fatal("nil client or callback was accepted")
 	}

@@ -110,6 +110,15 @@ const char* spore_message_get_stream_text(spore_message_t* hMessage, size_t* pSi
     return text.data();
 }
 
+const char** spore_message_get_stream_fields(spore_message_t* hMessage, size_t* pNum)
+{
+    if (!hMessage || !pNum)
+        return nullptr;
+    auto& fields = hMessage->message.getStreamFields();
+    *pNum = fields.size();
+    return fields.empty() ? nullptr : fields.data();
+}
+
 const spore_arg_t* spore_message_get_args(spore_message_t* hMessage, size_t* pNum)
 {
     if (!hMessage || !pNum)

@@ -15,6 +15,12 @@ spore_handler_t* registerResponseHandler(spore_client_t* c) {
 spore_handler_t* registerStreamHandler(spore_client_t* c) {
     return spore_client_register_stream_handler(c, (spore_stream_fn)goStreamBridge);
 }
+spore_handler_t* registerStreamOpenHandler(spore_client_t* c) {
+    return spore_client_register_stream_open_handler(c, (spore_stream_fn)goStreamOpenBridge);
+}
+spore_handler_t* registerStreamCloseHandler(spore_client_t* c) {
+    return spore_client_register_stream_close_handler(c, (spore_stream_fn)goStreamCloseBridge);
+}
 spore_handler_t* registerWitnessHandler(spore_client_t* c) {
     return spore_client_register_witness_handler(c, (spore_witness_fn)goWitnessBridge);
 }

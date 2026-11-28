@@ -42,6 +42,8 @@ namespace spore
         for (auto* h : requestHandlers) delete h;
         for (auto* h : responseHandlers) delete h;
         for (auto* h : streamHandlers) delete h;
+        for (auto* h : streamOpenHandlers) delete h;
+        for (auto* h : streamCloseHandlers) delete h;
         for (auto* h : witnessHandlers) delete h;
         for (auto* h : publishHandlers) delete h;
         for (auto* h : parseErrorHandlers) delete h;
@@ -236,6 +238,28 @@ namespace spore
         return h;
     }
 
+    spore_handler_t* Client::registerStreamOpenHandler(spore_stream_fn fn)
+    {
+        auto* h = new spore_handler_t{};
+        h->type = spore_handler_t::type_t::stream_open;
+        h->id = nextId++;
+        h->onStream = fn;
+        std::lock_guard<std::mutex> lk(streamHandlersMu);
+        streamOpenHandlers.push_back(h);
+        return h;
+    }
+
+    spore_handler_t* Client::registerStreamCloseHandler(spore_stream_fn fn)
+    {
+        auto* h = new spore_handler_t{};
+        h->type = spore_handler_t::type_t::stream_close;
+        h->id = nextId++;
+        h->onStream = fn;
+        std::lock_guard<std::mutex> lk(streamHandlersMu);
+        streamCloseHandlers.push_back(h);
+        return h;
+    }
+
     spore_handler_t* Client::registerWitnessHandler(spore_witness_fn fn)
     {
         auto* h = new spore_handler_t{};
@@ -293,6 +317,18 @@ namespace spore
             {
                 std::lock_guard<std::mutex> lk(streamHandlersMu);
                 erase(streamHandlers);
+                break;
+            }
+            case spore_handler_t::type_t::stream_open:
+            {
+                std::lock_guard<std::mutex> lk(streamHandlersMu);
+                erase(streamOpenHandlers);
+                break;
+            }
+            case spore_handler_t::type_t::stream_close:
+            {
+                std::lock_guard<std::mutex> lk(streamHandlersMu);
+                erase(streamCloseHandlers);
                 break;
             }
             case spore_handler_t::type_t::witness:
@@ -522,18 +558,34 @@ namespace spore
                 switch (spore_parser_get_type(parser))
                 {
                     case SPORE_PARSER_TYPE_STREAM:
+                    case SPORE_PARSER_TYPE_STREAM_OPEN:
+                    case SPORE_PARSER_TYPE_STREAM_CLOSE:
                     {
+                        const auto type = spore_parser_get_type(parser);
                         size_t size = 0;
                         const char* text = spore_message_get_stream_text(msg, &size);
-                        spore_stream_t stream{Stream(
-                            spore_message_get_handle(msg), spore_message_get_stream_field(msg),
-                            std::string_view(text, size))};
+                        const char* handle = spore_message_get_handle(msg);
+                        const char* command = spore_message_get_capability(msg);
                         std::vector<spore_stream_fn> handlers;
                         {
                             std::lock_guard<std::mutex> lk(streamHandlersMu);
-                            for (auto* h : streamHandlers) handlers.push_back(h->onStream);
+                            const auto& list = type == SPORE_PARSER_TYPE_STREAM_OPEN ? streamOpenHandlers :
+                                               type == SPORE_PARSER_TYPE_STREAM_CLOSE ? streamCloseHandlers :
+                                               streamHandlers;
+                            for (auto* h : list) handlers.push_back(h->onStream);
                         }
-                        for (auto fn : handlers) fn(self, &stream);
+                        size_t count = 0;
+                        const char** fields = type == SPORE_PARSER_TYPE_STREAM_OPEN
+                            ? spore_message_get_stream_fields(msg, &count) : nullptr;
+                        if (type != SPORE_PARSER_TYPE_STREAM_OPEN)
+                            count = 1;
+                        for (size_t i = 0; i < count; ++i)
+                        {
+                            const char* field = fields ? fields[i] : spore_message_get_stream_field(msg);
+                            spore_stream_t stream{Stream(handle ? handle : "", field ? field : "",
+                                std::string_view(text, size), command ? command : "", line)};
+                            for (auto fn : handlers) fn(self, &stream);
+                        }
                         break;
                     }
                     case SPORE_PARSER_TYPE_REQUEST:

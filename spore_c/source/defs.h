@@ -27,6 +27,8 @@ struct spore_handler_t
         request,
         response,
         stream,
+        stream_open,
+        stream_close,
         witness,
         publish,
         parse_error

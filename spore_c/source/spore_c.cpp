@@ -175,9 +175,28 @@ spore_handler_t* spore_client_register_stream_handler(spore_client_t* hClient, s
     return hClient->client.registerStreamHandler(fn);
 }
 
+spore_handler_t* spore_client_register_stream_open_handler(spore_client_t* hClient, spore_stream_fn fn)
+{
+    if (!hClient || !fn)
+        return nullptr;
+    return hClient->client.registerStreamOpenHandler(fn);
+}
+
+spore_handler_t* spore_client_register_stream_close_handler(spore_client_t* hClient, spore_stream_fn fn)
+{
+    if (!hClient || !fn)
+        return nullptr;
+    return hClient->client.registerStreamCloseHandler(fn);
+}
+
 const char* spore_stream_get_handle(const spore_stream_t* hStream)
 {
     return hStream ? hStream->stream.getHandle().data() : nullptr;
+}
+
+const char* spore_stream_get_command(const spore_stream_t* hStream)
+{
+    return hStream ? hStream->stream.getCommand().data() : nullptr;
 }
 
 const char* spore_stream_get_field(const spore_stream_t* hStream)
@@ -191,6 +210,11 @@ const char* spore_stream_get_text(const spore_stream_t* hStream, size_t* size)
     if (size)
         *size = text.size();
     return hStream ? text.data() : nullptr;
+}
+
+const char* spore_stream_get_raw(const spore_stream_t* hStream)
+{
+    return hStream ? hStream->stream.getRaw().data() : nullptr;
 }
 
 spore_handler_t* spore_client_register_witness_handler(spore_client_t* hClient, spore_witness_fn fn)

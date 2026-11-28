@@ -6,6 +6,7 @@
 #include <vector>
 #include <string>
 #include <string_view>
+#include <set>
 
 namespace spore
 {
@@ -51,7 +52,8 @@ namespace spore
         if (!hMessage)
             return;
 
-        if (parseStreamChunk(message, hMessage))
+        hMessage->message.clearStreamFields();
+        if (parseStreamChunk(message, hMessage) || parseStreamClose(message, hMessage))
             return;
 
         std::vector<token_t> tokens;
@@ -61,6 +63,56 @@ namespace spore
 
         // build
         build(hMessage, tokens);
+
+        if (type == SPORE_PARSER_TYPE_RESPONSE)
+        {
+            std::set<std::string> fields;
+            for (size_t i = 1; i < tokens.size(); ++i)
+            {
+                const auto& token = tokens[i];
+                const auto equal = token.value.find('=');
+                if (token.type != token_t::type_t::ARG || token.literal ||
+                    equal == std::string::npos || token.value.substr(equal + 1) != "<<")
+                    continue;
+                type = SPORE_PARSER_TYPE_STREAM_OPEN;
+                auto field = token.value.substr(0, equal);
+                if (field.empty() || field.find_first_of(" \t\r\n\v\f:<>=\"'[]{}|") != std::string::npos ||
+                    !fields.insert(field).second)
+                    props.malformedStreamFrame = true;
+                hMessage->message.addStreamField(field);
+            }
+            if (type == SPORE_PARSER_TYPE_STREAM_OPEN &&
+                (hMessage->message.getHandle().empty() || hMessage->message.getCapability().empty() ||
+                 props.hasFlagOk || props.hasFlagError || message.find('\0') != std::string_view::npos))
+                props.malformedStreamFrame = true;
+        }
+    }
+
+    bool parser::parseStreamClose(std::string_view line, spore_message_t* hMessage)
+    {
+        if (line.empty() || line.front() != '~')
+            return false;
+        const auto marker = line.find(">>");
+        const auto space = line.find(' ');
+        if (marker == std::string_view::npos ||
+            (space != std::string_view::npos && marker > space))
+            return false;
+        type = SPORE_PARSER_TYPE_STREAM_CLOSE;
+        const auto colon = line.find(':', 1);
+        if (colon == std::string_view::npos || colon == 1 || colon + 1 >= marker ||
+            marker + 2 != line.size() || line.find('\0') != std::string_view::npos)
+        {
+            props.malformedStreamFrame = true;
+            return true;
+        }
+        const auto handle = line.substr(1, colon - 1);
+        const auto field = line.substr(colon + 1, marker - colon - 1);
+        if (handle.find_first_of(" \t\r\n\v\f:<>") != std::string_view::npos ||
+            field.find_first_of(" \t\r\n\v\f:<>") != std::string_view::npos)
+            props.malformedStreamFrame = true;
+        hMessage->message.setHandle(handle);
+        hMessage->message.setStreamField(field);
+        return true;
     }
 
     bool parser::parseStreamChunk(std::string_view line, spore_message_t* hMessage)
@@ -151,17 +203,20 @@ namespace spore
                         break;
                         case '"':
                         {
+                            curr.literal = true;
                             where = inside::QUOTES;
                         }
                         break;
                         case '\'':
                         {
+                            curr.literal = true;
                             where = inside::S_QUOTES;
                         }
                         break;
                         case '[':
                         case '{':
                         {
+                            curr.literal = true;
                             curr.value.push_back(c);
                             bracket = c;
                             depth = 1;
@@ -409,6 +464,14 @@ namespace spore
             {
                 if (props.malformedStreamChunk)
                     error("Malformed", "invalid stream chunk");
+            }
+            break;
+
+            case SPORE_PARSER_TYPE_STREAM_OPEN:
+            case SPORE_PARSER_TYPE_STREAM_CLOSE:
+            {
+                if (props.malformedStreamFrame)
+                    error("Malformed", "invalid stream frame");
             }
             break;
 

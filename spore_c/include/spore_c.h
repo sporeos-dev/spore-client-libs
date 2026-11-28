@@ -40,7 +40,8 @@ extern "C"
         SPORE_STREAM_INVALID_ARGUMENT,
         SPORE_STREAM_NOT_CONNECTED,
         SPORE_STREAM_SEND_FAILED,
-        SPORE_STREAM_CLOSED
+        SPORE_STREAM_CLOSED,
+        SPORE_STREAM_INVALID_STATE
     } spore_stream_result_t;
 
     // handlers
@@ -86,6 +87,10 @@ extern "C"
                                                             spore_response_fn fn);
     spore_handler_t* spore_client_register_stream_handler(spore_client_t* hClient,
                                                           spore_stream_fn fn);
+    spore_handler_t* spore_client_register_stream_open_handler(spore_client_t* hClient,
+                                                               spore_stream_fn fn);
+    spore_handler_t* spore_client_register_stream_close_handler(spore_client_t* hClient,
+                                                                spore_stream_fn fn);
     spore_handler_t* spore_client_register_publish_handler(spore_client_t* hClient,
                                                            spore_publish_fn fn);
     spore_handler_t* spore_client_register_parse_error_handler(spore_client_t* hClient,
@@ -113,28 +118,19 @@ extern "C"
 
     // Stream results belong to the individual operation, not the client's shared error state.
     // Views may contain empty text; nonempty views require data. NUL is not allowed.
-    spore_stream_result_t spore_stream_send_start(spore_client_t* hClient,
-                                                  spore_string_view_t handle,
-                                                  spore_string_view_t command,
-                                                  const spore_string_view_t* fields,
-                                                  size_t fieldCount);
-    spore_stream_result_t spore_stream_send_chunk(spore_client_t* hClient,
-                                                  spore_string_view_t handle,
-                                                  spore_string_view_t field,
-                                                  spore_string_view_t text);
-    spore_stream_result_t spore_stream_send_close(spore_client_t* hClient,
-                                                  spore_string_view_t handle,
-                                                  spore_string_view_t field);
-
-    // Open copies the request identity and starts one streamed field. Keep the client alive
+    // Open copies the request identity and declares all streamed fields. Keep the client alive
     // until the stream is destroyed. Destroying a stream does not send a response.
     spore_stream_result_t spore_stream_open(spore_client_t* hClient,
                                             const spore_request_t* hRequest,
-                                            spore_string_view_t field,
+                                            const spore_string_view_t* fields,
+                                            size_t fieldCount,
                                             spore_stream_t** out);
-    spore_stream_result_t spore_stream_chunk(spore_stream_t* hStream, spore_string_view_t text);
-    // Close sends success; fail closes the field and sends an error with nonempty code/what.
-    spore_stream_result_t spore_stream_close(spore_stream_t* hStream);
+    spore_stream_result_t spore_stream_chunk(spore_stream_t* hStream,
+                                             spore_string_view_t field,
+                                             spore_string_view_t text);
+    spore_stream_result_t spore_stream_close(spore_stream_t* hStream, spore_string_view_t field);
+    // Complete requires all fields closed. Fail omits fields left open and needs code/what.
+    spore_stream_result_t spore_stream_complete(spore_stream_t* hStream);
     spore_stream_result_t spore_stream_fail(spore_stream_t* hStream,
                                             spore_string_view_t code,
                                             spore_string_view_t what);
@@ -142,8 +138,10 @@ extern "C"
     void spore_stream_destroy(spore_stream_t* hStream);
 
     const char* spore_stream_get_handle(const spore_stream_t* hStream);
+    const char* spore_stream_get_command(const spore_stream_t* hStream);
     const char* spore_stream_get_field(const spore_stream_t* hStream);
     const char* spore_stream_get_text(const spore_stream_t* hStream, size_t* size);
+    const char* spore_stream_get_raw(const spore_stream_t* hStream);
 
     //
     //
