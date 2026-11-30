@@ -7,6 +7,8 @@ import (
 	"runtime"
 
 	sporec "github.com/sporeos-dev/spore-client-libs/spore_go/internal/spore_c"
+	"github.com/sporeos-dev/spore-client-libs/spore_go/response"
+	"github.com/sporeos-dev/spore-client-libs/spore_go/stream"
 )
 
 type Request struct {
@@ -70,5 +72,24 @@ func (r *Request) Flag(flag string) bool {
 func (r *Request) Args() []string  { return sporec.RequestGetArgIds(r.h) }
 func (r *Request) Flags() []string { return sporec.RequestGetFlags(r.h) }
 func (r *Request) Raw() string     { return sporec.RequestGetRaw(r.h) }
+
+func (r *Request) Response() *response.Response {
+	reply := response.NewFromRequest(r.h)
+	runtime.KeepAlive(r)
+	return reply
+}
+
+func (r *Request) Error(code, what string) *response.ResponseError {
+	reply := response.ErrorFromRequest(r.h, code, what)
+	runtime.KeepAlive(r)
+	return reply
+}
+
+func (r *Request) Stream() *stream.Opening {
+	handle := sporec.RequestGetHandle(r.h)
+	capability := sporec.RequestGetCommand(r.h)
+	runtime.KeepAlive(r)
+	return stream.New(handle, capability)
+}
 
 func (r *Request) H() *sporec.Request { return r.h }

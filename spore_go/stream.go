@@ -9,7 +9,7 @@ import (
 	"sync"
 
 	sporec "github.com/sporeos-dev/spore-client-libs/spore_go/internal/spore_c"
-	"github.com/sporeos-dev/spore-client-libs/spore_go/request"
+	"github.com/sporeos-dev/spore-client-libs/spore_go/stream"
 )
 
 type IStreamOpen interface {
@@ -46,14 +46,22 @@ type Stream struct {
 	raw     string
 }
 
-// OpenStream starts a response with the named streamed fields. It copies the request's
-// handle and command, so the stream may outlive the request callback.
-func (c *Client) OpenStream(req *request.Request, fields ...string) (*Stream, error) {
-	if req == nil || req.H() == nil {
-		return nil, fmt.Errorf("stream request is nil")
+// OpenStream starts a response with the named streamed fields and no other args or flags.
+func (c *Client) OpenStream(handle, capability string, fields ...string) (*Stream, error) {
+	return c.startStream(&sporec.StreamOpening{Handle: handle, Capability: capability, Fields: fields})
+}
+
+// StartStream sends the opening frame and returns the live stream.
+// At least one streamed field must be declared.
+func (c *Client) StartStream(opening *stream.Opening) (*Stream, error) {
+	if opening == nil {
+		return nil, fmt.Errorf("invalid stream argument: nil opening")
 	}
-	h, err := sporec.StreamOpen(c.h, req.H(), fields)
-	runtime.KeepAlive(req)
+	return c.startStream(opening.H())
+}
+
+func (c *Client) startStream(opening *sporec.StreamOpening) (*Stream, error) {
+	h, err := sporec.StreamOpen(c.h, opening)
 	runtime.KeepAlive(c)
 	if err != nil {
 		return nil, err

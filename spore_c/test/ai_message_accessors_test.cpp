@@ -41,3 +41,26 @@ TEST(MessageAccessors, EmptyAndNullMessages)
     EXPECT_EQ(size, 0u);
     spore_request_destroy(request);
 }
+
+TEST(RequestReplies, CopyIdentityWithoutBorrowingRequest)
+{
+    const std::string raw = "Example.run ~h input=original request_flag";
+    auto* request = spore_request_create_from_raw(raw.data(), raw.size());
+    ASSERT_NE(request, nullptr);
+    auto* ok = spore_response_create_from_request(request);
+    auto* error = spore_response_error_create_from_request(request, "Execution.Node", "failed");
+    spore_request_destroy(request);
+    ASSERT_NE(ok, nullptr);
+    ASSERT_NE(error, nullptr);
+
+    spore_response_add_arg(ok, "output", "result");
+    spore_response_add_flag(ok, "cached");
+    spore_response_serialize(ok);
+    spore_response_error_serialize(error);
+    EXPECT_STREQ(spore_response_get_serialized(ok), "~h:Example.run ok cached output=result\n");
+    EXPECT_STREQ(spore_response_error_get_serialized(error),
+                 "~h:Example.run error code=Execution.Node what=\"failed\" node_error\n");
+
+    spore_response_destroy(ok);
+    spore_response_error_destroy(error);
+}

@@ -61,19 +61,37 @@ func streamView(s string) (C.spore_string_view_t, func()) {
 	return C.spore_string_view_t{data: p, size: C.size_t(len(s))}, func() { C.free(unsafe.Pointer(p)) }
 }
 
-func StreamOpen(client *Client, req *Request, fields []string) (*Stream, error) {
-	views := make([]C.spore_string_view_t, len(fields))
-	for i, field := range fields {
-		var free func()
-		views[i], free = streamView(field)
-		defer free()
+type StreamOpening struct {
+	Handle, Capability string
+	Fields, Flags      []string
+	Args               [][2]string
+}
+
+func StreamOpen(client *Client, opening *StreamOpening) (*Stream, error) {
+	handle, freeHandle := streamView(opening.Handle)
+	defer freeHandle()
+	capability, freeCapability := streamView(opening.Capability)
+	defer freeCapability()
+	options := make([]C.spore_stream_option_t, 0, len(opening.Args)+len(opening.Fields)+len(opening.Flags))
+	for _, arg := range opening.Args {
+		name, freeName := streamView(arg[0])
+		defer freeName()
+		value, freeValue := streamView(arg[1])
+		defer freeValue()
+		options = append(options, C.spore_stream_option_t{kind: C.SPORE_STREAM_OPTION_ARG, name: name, value: value})
 	}
-	var ptr *C.spore_string_view_t
-	if len(views) > 0 {
-		ptr = &views[0]
+	for _, field := range opening.Fields {
+		name, freeName := streamView(field)
+		defer freeName()
+		options = append(options, C.spore_stream_option_t{kind: C.SPORE_STREAM_OPTION_FIELD, name: name})
+	}
+	for _, flag := range opening.Flags {
+		name, freeName := streamView(flag)
+		defer freeName()
+		options = append(options, C.spore_stream_option_t{kind: C.SPORE_STREAM_OPTION_FLAG, name: name})
 	}
 	var stream *Stream
-	err := streamResult(C.spore_stream_open(client, req, ptr, C.size_t(len(views)), &stream))
+	err := streamResult(C.spore_stream_open_with_options(client, handle, capability, unsafe.SliceData(options), C.size_t(len(options)), &stream))
 	return stream, err
 }
 

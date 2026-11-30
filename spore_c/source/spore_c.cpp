@@ -370,6 +370,46 @@ void spore_request_send(spore_client_t* hClient, const spore_request_t* hRequest
     hClient->client.send(hRequest);
 }
 
+static void copyRequestIdentity(spore::Message& reply, const spore_request_t* request)
+{
+    reply.setCommand(request->request.getCommand());
+    reply.setHandle(request->request.getHandle());
+}
+
+void spore_request_respond(spore_client_t* hClient, const spore_request_t* hRequest)
+{
+    if (!hClient || !hRequest)
+        return;
+    spore_response_t response{};
+    copyRequestIdentity(response.response, hRequest);
+    response.response.serialize();
+    hClient->client.sendResponse(&response);
+}
+
+void spore_request_respond_error(spore_client_t* hClient,
+                                 const spore_request_t* hRequest,
+                                 const char* pCode,
+                                 const char* pWhat)
+{
+    if (!hClient || !hRequest || !pCode || !pWhat)
+        return;
+    spore_response_error_t error{};
+    copyRequestIdentity(error.error, hRequest);
+    error.error.setCode(pCode);
+    error.error.setWhat(pWhat);
+    error.error.serialize();
+    hClient->client.sendResponseError(&error);
+}
+
+spore_stream_result_t spore_request_stream_open(spore_client_t* hClient,
+                                                const spore_request_t* hRequest,
+                                                const spore_string_view_t* fields,
+                                                size_t fieldCount,
+                                                spore_stream_t** out)
+{
+    return spore_stream_open(hClient, hRequest, fields, fieldCount, out);
+}
+
 void spore_request_serialize(spore_request_t* hRequest)
 {
     if (!hRequest)
@@ -398,6 +438,15 @@ const char* spore_request_get_response(const spore_request_t* hRequest)
 spore_response_t* spore_response_create()
 {
     return new spore_response_t{};
+}
+
+spore_response_t* spore_response_create_from_request(const spore_request_t* hRequest)
+{
+    if (!hRequest)
+        return nullptr;
+    auto* response = spore_response_create();
+    copyRequestIdentity(response->response, hRequest);
+    return response;
 }
 
 spore_response_t* spore_response_create_from_raw(const char* pRaw, size_t sz)
@@ -506,6 +555,19 @@ const char* spore_response_get_serialized(const spore_response_t* hResponse)
 spore_response_error_t* spore_response_error_create()
 {
     return new spore_response_error_t{};
+}
+
+spore_response_error_t* spore_response_error_create_from_request(const spore_request_t* hRequest,
+                                                                const char* pCode,
+                                                                const char* pWhat)
+{
+    if (!hRequest || !pCode || !pWhat)
+        return nullptr;
+    auto* error = spore_response_error_create();
+    copyRequestIdentity(error->error, hRequest);
+    error->error.setCode(pCode);
+    error->error.setWhat(pWhat);
+    return error;
 }
 
 spore_response_error_t* spore_response_error_create_from_raw(const char* pRaw, size_t sz)

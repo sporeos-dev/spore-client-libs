@@ -38,6 +38,27 @@ TEST(ResponseStreamInput, ReportsInvalidAndDisconnected)
     spore_client_destroy(client);
 }
 
+TEST(ResponseStreamInput, ValidatesOpeningMetadataBeforeSending)
+{
+    auto* client = spore_client_create("test.stream");
+    const spore_stream_option_t field{SPORE_STREAM_OPTION_FIELD, v("output"), {}};
+    auto openWith = [&](spore_stream_option_t option) {
+        const spore_stream_option_t options[]{option, field};
+        spore_stream_t* stream = nullptr;
+        auto result = spore_stream_open_with_options(client, v("h"), v("alias.run"),
+                                                     options, 2, &stream);
+        EXPECT_EQ(stream, nullptr);
+        return result;
+    };
+    EXPECT_EQ(openWith({SPORE_STREAM_OPTION_ARG, v("output"), v("already set")}),
+              SPORE_STREAM_INVALID_ARGUMENT);
+    EXPECT_EQ(openWith({SPORE_STREAM_OPTION_FLAG, v("ok"), {}}), SPORE_STREAM_INVALID_ARGUMENT);
+    EXPECT_EQ(openWith({SPORE_STREAM_OPTION_ARG, v("note"), v(std::string_view("a\0b", 3))}),
+              SPORE_STREAM_INVALID_ARGUMENT);
+    EXPECT_EQ(openWith({SPORE_STREAM_OPTION_FLAG, v("verbose"), {}}), SPORE_STREAM_NOT_CONNECTED);
+    spore_client_destroy(client);
+}
+
 #if !defined(_WIN32)
 #include <sys/socket.h>
 #include <unistd.h>

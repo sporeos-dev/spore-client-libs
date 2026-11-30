@@ -150,3 +150,22 @@ func TestBuiltMessageInspectionAfterMutation(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestReplyConstructors(t *testing.T) {
+	h := sporec.RequestCreateFromRaw("Example.run ~h input=original request_flag")
+	if h == nil {
+		t.Fatal("failed to parse request")
+	}
+	req := request.FromC(h)
+	ok := req.Response().WithArg("output", "result").WithFlag("cached")
+	failure := req.Error("Execution.Node", "operation failed").
+		WithArg("retry", "never").WithFlag("logged")
+	sporec.RequestDestroy(h)
+
+	if got, want := ok.Serialize(), "~h:Example.run ok cached output=result\n"; got != want {
+		t.Errorf("success reply = %q, want %q", got, want)
+	}
+	if got, want := failure.Serialize(), "~h:Example.run error code=Execution.Node what=\"operation failed\" retry=never logged node_error\n"; got != want {
+		t.Errorf("error reply = %q, want %q", got, want)
+	}
+}

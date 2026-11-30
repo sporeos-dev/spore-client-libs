@@ -10,26 +10,37 @@ import (
 	"github.com/sporeos-dev/spore-client-libs/spore_go/request"
 )
 
-func TestOpenStreamReportsInvalidRequestAndSendFailure(t *testing.T) {
+func TestOpenStreamReportsInvalidIdentityAndDisconnected(t *testing.T) {
 	client := New("test.stream")
-	if _, err := client.OpenStream(nil, "output"); err == nil {
-		t.Fatal("nil request accepted")
+	for _, identity := range [][2]string{{"", "alias.run"}, {"h", ""}, {"bad\x00handle", "alias.run"}} {
+		if _, err := client.OpenStream(identity[0], identity[1], "output"); err == nil || !strings.Contains(err.Error(), "invalid") {
+			t.Errorf("opening with identity %q = %v", identity, err)
+		}
 	}
-	req := request.New("alias.run", "h")
-	if _, err := client.OpenStream(req, "bad\x00field"); err == nil || !strings.Contains(err.Error(), "invalid") {
-		t.Fatalf("opening with NUL = %v", err)
-	}
-	if _, err := client.OpenStream(req, "output"); err == nil || !strings.Contains(err.Error(), "not connected") {
+	if _, err := client.OpenStream("h", "alias.run", "output"); err == nil || !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("opening on disconnected client = %v", err)
 	}
 }
 
 func TestStreamInputReachesSharedValidation(t *testing.T) {
 	client := New("test.stream")
-	req := request.New("example.run", "h")
 	for _, fields := range [][]string{nil, {"output", "output"}, {"bad\nfield"}, {"bad\x00field"}, {"capture"}, {"spore.time"}} {
-		if _, err := client.OpenStream(req, fields...); err == nil || !strings.Contains(err.Error(), "invalid") {
+		if _, err := client.OpenStream("h", "example.run", fields...); err == nil || !strings.Contains(err.Error(), "invalid") {
 			t.Errorf("opening with fields %q = %v", fields, err)
 		}
+	}
+}
+
+func TestStartStreamRejectsInvalidMetadata(t *testing.T) {
+	client := New("test.stream")
+	req := request.New("example.run", "h")
+	if _, err := client.StartStream(nil); err == nil {
+		t.Fatal("nil builder accepted")
+	}
+	if _, err := client.StartStream(req.Stream().WithArg("format", "text")); err == nil || !strings.Contains(err.Error(), "invalid") {
+		t.Fatalf("opening without a streamed field = %v", err)
+	}
+	if _, err := client.StartStream(req.Stream().WithStream("output").WithArg("output", "ordinary")); err == nil || !strings.Contains(err.Error(), "invalid") {
+		t.Fatalf("opening with an arg/stream name conflict = %v", err)
 	}
 }

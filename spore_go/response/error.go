@@ -23,6 +23,17 @@ func Error(command string, handle string, code string, what string) *ResponseErr
 	return re
 }
 
+// ErrorFromRequest creates an error response that owns its copy of the request identity.
+func ErrorFromRequest(req *sporec.Request, code, what string) *ResponseError {
+	h := sporec.ResponseErrorCreateFromRequest(req, code, what)
+	if h == nil {
+		return nil
+	}
+	re := &ResponseError{h: h}
+	runtime.SetFinalizer(re, (*ResponseError).destroy)
+	return re
+}
+
 func ErrorFromC(h *sporec.ResponseError) *ResponseError {
 	return &ResponseError{h: h}
 }

@@ -21,6 +21,17 @@ func New(command string, handle string) *Response {
 	return r
 }
 
+// NewFromRequest creates a response that owns its copy of the request identity.
+func NewFromRequest(req *sporec.Request) *Response {
+	h := sporec.ResponseCreateFromRequest(req)
+	if h == nil {
+		return nil
+	}
+	r := &Response{h: h}
+	runtime.SetFinalizer(r, (*Response).destroy)
+	return r
+}
+
 // Parse builds a response from a raw line. Exactly one of the results is non-nil.
 func Parse(raw string) (*Response, *ResponseError) {
 	r := &Response{h: sporec.ResponseCreateFromRaw(raw)}

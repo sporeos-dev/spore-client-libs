@@ -143,7 +143,15 @@ func RequestGetRaw(r *Request) string {
 }
 
 // send/serialize
-func RequestSend(c *Client, r *Request)      { C.spore_request_send(c, r) }
+func RequestSend(c *Client, r *Request)    { C.spore_request_send(c, r) }
+func RequestRespond(c *Client, r *Request) { C.spore_request_respond(c, r) }
+func RequestRespondError(c *Client, r *Request, code, what string) {
+	cc := C.CString(code)
+	defer C.free(unsafe.Pointer(cc))
+	cw := C.CString(what)
+	defer C.free(unsafe.Pointer(cw))
+	C.spore_request_respond_error(c, r, cc, cw)
+}
 func RequestSerialize(r *Request)            { C.spore_request_serialize(r) }
 func RequestGetSerialized(r *Request) string { return C.GoString(C.spore_request_get_serialized(r)) }
 func RequestGetResponse(r *Request) string   { return C.GoString(C.spore_request_get_response(r)) }
@@ -154,6 +162,9 @@ func RequestGetResponse(r *Request) string   { return C.GoString(C.spore_request
 //
 
 func ResponseCreate() *Response { return C.spore_response_create() }
+func ResponseCreateFromRequest(req *Request) *Response {
+	return C.spore_response_create_from_request(req)
+}
 func ResponseCreateFromRaw(raw string) *Response {
 	cs := C.CString(raw)
 	defer C.free(unsafe.Pointer(cs))
@@ -219,6 +230,13 @@ func ResponseGetSerialized(r *Response) string { return C.GoString(C.spore_respo
 //
 
 func ResponseErrorCreate() *ResponseError { return C.spore_response_error_create() }
+func ResponseErrorCreateFromRequest(req *Request, code, what string) *ResponseError {
+	cc := C.CString(code)
+	defer C.free(unsafe.Pointer(cc))
+	cw := C.CString(what)
+	defer C.free(unsafe.Pointer(cw))
+	return C.spore_response_error_create_from_request(req, cc, cw)
+}
 func ResponseErrorCreateFromRaw(raw string) *ResponseError {
 	cs := C.CString(raw)
 	defer C.free(unsafe.Pointer(cs))

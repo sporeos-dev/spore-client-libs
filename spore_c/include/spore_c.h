@@ -44,6 +44,20 @@ extern "C"
         SPORE_STREAM_INVALID_STATE
     } spore_stream_result_t;
 
+    typedef enum spore_stream_option_kind_t
+    {
+        SPORE_STREAM_OPTION_ARG,
+        SPORE_STREAM_OPTION_FIELD,
+        SPORE_STREAM_OPTION_FLAG
+    } spore_stream_option_kind_t;
+
+    typedef struct spore_stream_option_t
+    {
+        spore_stream_option_kind_t kind;
+        spore_string_view_t name;
+        spore_string_view_t value;  // Used only for an ordinary argument.
+    } spore_stream_option_t;
+
     // handlers
     typedef void (*spore_request_fn)(spore_client_t* hClient, const spore_request_t* hRequest);
     typedef void (*spore_response_fn)(spore_client_t* hClient,
@@ -125,6 +139,15 @@ extern "C"
                                             const spore_string_view_t* fields,
                                             size_t fieldCount,
                                             spore_stream_t** out);
+    // Sends an opening frame with ordinary args, flags and at least one streamed field.
+    // A streamed field must not also be an ordinary arg. Inputs are borrowed only for
+    // this call; on failure *out is null.
+    spore_stream_result_t spore_stream_open_with_options(spore_client_t* hClient,
+                                                         spore_string_view_t handle,
+                                                         spore_string_view_t capability,
+                                                         const spore_stream_option_t* options,
+                                                         size_t optionCount,
+                                                         spore_stream_t** out);
     spore_stream_result_t spore_stream_chunk(spore_stream_t* hStream,
                                              spore_string_view_t field,
                                              spore_string_view_t text);
@@ -174,6 +197,20 @@ extern "C"
 
     // send
     void spore_request_send(spore_client_t* hClient, const spore_request_t* hRequest);
+    // Convenience response helpers. They copy the request command and handle, then send
+    // the corresponding response immediately.
+    void spore_request_respond(spore_client_t* hClient, const spore_request_t* hRequest);
+    void spore_request_respond_error(spore_client_t* hClient,
+                                     const spore_request_t* hRequest,
+                                     const char* pCode,
+                                     const char* pWhat);
+    // Opens a stream using the request identity. Equivalent to spore_stream_open, but
+    // keeps request-oriented response code at the request API boundary.
+    spore_stream_result_t spore_request_stream_open(spore_client_t* hClient,
+                                                    const spore_request_t* hRequest,
+                                                    const spore_string_view_t* fields,
+                                                    size_t fieldCount,
+                                                    spore_stream_t** out);
 
     // serialize
     void spore_request_serialize(spore_request_t* hRequest);
@@ -191,6 +228,9 @@ extern "C"
     // builder
     spore_response_t* spore_response_create();
     spore_response_t* spore_response_create_from_raw(const char* pRaw, size_t sz);
+    // Copies only command and handle. The caller owns the result; nothing is sent.
+    // Returns null if hRequest is null.
+    spore_response_t* spore_response_create_from_request(const spore_request_t* hRequest);
     void spore_response_destroy(spore_response_t* hResponse);
 
     // setters
@@ -228,6 +268,11 @@ extern "C"
     // builder
     spore_response_error_t* spore_response_error_create();
     spore_response_error_t* spore_response_error_create_from_raw(const char* pRaw, size_t sz);
+    // Like spore_response_create_from_request, with code and what set from the supplied strings.
+    // Returns null if any argument is null.
+    spore_response_error_t* spore_response_error_create_from_request(const spore_request_t* hRequest,
+                                                                     const char* pCode,
+                                                                     const char* pWhat);
     void spore_response_error_destroy(spore_response_error_t* hError);
 
     // setters

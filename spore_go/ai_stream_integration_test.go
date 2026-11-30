@@ -37,7 +37,7 @@ func TestSendingStreamLifecycle(t *testing.T) {
 			if err := peer.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 				t.Fatal(err)
 			}
-			stream, err := client.OpenStream(request.New("alias.run", "h"), "output", "log")
+			stream, err := client.OpenStream("h", "alias.run", "output", "log")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,6 +85,58 @@ func TestSendingStreamLifecycle(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStartStreamSendsBuilderMetadataInOpeningFrame(t *testing.T) {
+	client := New("test.stream.builder")
+	peer, err := sporec.TestStreamSocket(client.h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		peer.Close()
+		runtime.SetFinalizer(client, nil)
+		client.destroy()
+	})
+	if err := peer.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	req := request.New("alias.run", "h").WithArg("input", "not copied").WithFlag("request-only")
+	draft := req.Stream().
+		WithArg("note", "<<\n{").
+		WithArg("empty", "").
+		WithStream("output").
+		WithFlag("verbose")
+	stream, err := client.StartStream(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		runtime.SetFinalizer(stream, nil)
+		stream.destroy()
+	})
+	reader := bufio.NewReader(peer)
+	expectLine := func(want string) {
+		t.Helper()
+		got, err := reader.ReadString('\n')
+		if err != nil || got != want+"\n" {
+			t.Fatalf("frame = %q, err = %v; want %q", got, err, want+"\n")
+		}
+	}
+	expectLine(`~h:alias.run empty="" note="<<\n{" verbose output=<<`)
+	if err := stream.Chunk("output", "now"); err != nil {
+		t.Fatal(err)
+	}
+	expectLine("~h:output<< now")
+	if err := stream.Close("output"); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Complete(); err != nil {
+		t.Fatal(err)
+	}
+	expectLine("~h:output>>")
+	expectLine("~h:alias.run ok")
 }
 
 func TestStreamEventsAreInformational(t *testing.T) {

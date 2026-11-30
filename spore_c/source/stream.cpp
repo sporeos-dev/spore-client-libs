@@ -3,6 +3,7 @@
 
 #include "defs.h"
 #include <cctype>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -67,6 +68,64 @@ namespace
                field != "what" && field != "ok" && field != "error" && field != "cancelled" &&
                field.substr(0, 6) != "spore.";
     }
+
+    class StreamOpening : public spore::Message
+    {
+    public:
+        bool configure(const spore_stream_option_t* options, size_t count)
+        {
+            std::set<std::string> seenFields;
+            for (size_t i = 0; i < count; ++i)
+            {
+                const auto& option = options[i];
+                std::string_view name, value;
+                if (!view(option.name, name) || !validField(name))
+                    return false;
+                switch (option.kind)
+                {
+                    case SPORE_STREAM_OPTION_ARG:
+                        if (!view(option.value, value))
+                            return false;
+                        addArg(name, value);
+                        break;
+                    case SPORE_STREAM_OPTION_FIELD:
+                        if (!seenFields.emplace(name).second)
+                            return false;
+                        fields.emplace_back(name);
+                        break;
+                    case SPORE_STREAM_OPTION_FLAG:
+                        if (name.front() == '~')
+                            return false;
+                        addFlag(name);
+                        break;
+                    default:
+                        return false;
+                }
+            }
+            for (const auto& field : fields)
+                if (args.count(field))
+                    return false;
+            return !fields.empty();
+        }
+
+        void appendTo(std::string& frame) const
+        {
+            for (const auto& [key, value] : args)
+            {
+                // A bracket in a string must not swallow a following field declaration.
+                if (value.empty() || value.find_first_of("[{") != std::string::npos)
+                    frame += " " + key + "=" + quote(value);
+                else
+                    serializeArg(frame, key, value);
+            }
+            for (const auto& flag : flags)
+                frame += " " + flag;
+            for (const auto& field : fields)
+                frame += " " + field + "=<<";
+        }
+
+        std::vector<std::string> fields;
+    };
 }
 
 static spore_stream_result_t sendChunk(spore_client_t* client, spore_string_view_t handle,
@@ -110,7 +169,7 @@ namespace spore
 
     Stream::Stream(spore_client_t* client, std::string_view handle, std::string_view command,
                    const std::vector<std::string>& names)
-        : client(client), handle(handle), command(command), fieldNames(names)
+        : client(client), handle(handle), command(command)
     {
         for (const auto& name : names)
             fields.emplace(name, false);
@@ -139,16 +198,6 @@ namespace spore
     std::string_view Stream::getRaw() const
     {
         return raw;
-    }
-
-    spore_stream_result_t Stream::start()
-    {
-        std::string frame;
-        if (prefix(toView(handle), toView(command), frame) != SPORE_STREAM_OK)
-            return SPORE_STREAM_INVALID_ARGUMENT;
-        for (const auto& name : fieldNames)
-            frame += " " + name + "=<<";
-        return send(client, frame);
     }
 
     spore_stream_result_t Stream::chunk(spore_string_view_t name, spore_string_view_t data)
@@ -255,24 +304,38 @@ spore_stream_result_t spore_stream_open(spore_client_t* client,
     *out = nullptr;
     if (!client || !request || !fields || count == 0)
         return SPORE_STREAM_INVALID_ARGUMENT;
-    std::vector<std::string> names;
-    std::set<std::string> seen;
+    std::vector<spore_stream_option_t> options;
+    options.reserve(count);
     for (size_t i = 0; i < count; ++i)
-    {
-        std::string_view name;
-        if (!view(fields[i], name) || !validField(name) || !seen.insert(std::string(name)).second)
-            return SPORE_STREAM_INVALID_ARGUMENT;
-        names.emplace_back(name);
-    }
-    auto* stream = new spore_stream_t{spore::Stream(
-        client, request->request.getHandle(), request->request.getCommand(), names)};
-    auto result = stream->stream.start();
+        options.push_back({SPORE_STREAM_OPTION_FIELD, fields[i], {}});
+    return spore_stream_open_with_options(client, toView(request->request.getHandle()),
+                                          toView(request->request.getCommand()),
+                                          options.data(), options.size(), out);
+}
+
+spore_stream_result_t spore_stream_open_with_options(spore_client_t* client,
+                                                     spore_string_view_t handle,
+                                                     spore_string_view_t capability,
+                                                     const spore_stream_option_t* options,
+                                                     size_t count,
+                                                     spore_stream_t** out)
+{
+    if (!out)
+        return SPORE_STREAM_INVALID_ARGUMENT;
+    *out = nullptr;
+    std::string frame;
+    if (!client || !options || prefix(handle, capability, frame) != SPORE_STREAM_OK)
+        return SPORE_STREAM_INVALID_ARGUMENT;
+    StreamOpening opening;
+    if (!opening.configure(options, count))
+        return SPORE_STREAM_INVALID_ARGUMENT;
+    opening.appendTo(frame);
+    std::unique_ptr<spore_stream_t> stream(new spore_stream_t{spore::Stream(
+        client, {handle.data, handle.size}, {capability.data, capability.size}, opening.fields)});
+    const auto result = send(client, frame);
     if (result != SPORE_STREAM_OK)
-    {
-        delete stream;
         return result;
-    }
-    *out = stream;
+    *out = stream.release();
     return SPORE_STREAM_OK;
 }
 

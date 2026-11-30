@@ -28,7 +28,6 @@ namespace spore
         std::string_view getText() const;
         std::string_view getRaw() const;
 
-        spore_stream_result_t start();
         spore_stream_result_t chunk(spore_string_view_t field, spore_string_view_t text);
         spore_stream_result_t close(spore_string_view_t field);
         spore_stream_result_t complete();
@@ -43,7 +42,6 @@ namespace spore
         std::string field;
         std::string text;
         std::string raw;
-        std::vector<std::string> fieldNames;
         std::map<std::string, bool> fields;
         std::mutex mu;
         bool ended = false;
