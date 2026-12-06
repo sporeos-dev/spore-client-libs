@@ -4,6 +4,7 @@
 #include "fixture.h"
 #include "parser.h"
 #include "spore_parser.h"
+#include <cstring>
 
 // Markers in ordinary tokens and quoted values remain literal.
 
