@@ -1,0 +1,7 @@
+# Toolchain: Apple Clang on macOS (Apple Silicon).
+CC          := clang
+CXX         := clang++
+ARCH_FLAGS  := -arch arm64
+SYSTEM_LIBS := -pthread
+
+include Makefile.common

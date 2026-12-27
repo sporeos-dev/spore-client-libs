@@ -1,0 +1,4 @@
+# Toolchain: native C/C++ compiler on Linux (x86-64).
+SYSTEM_LIBS := -pthread
+
+include Makefile.common

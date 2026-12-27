@@ -1,0 +1,24 @@
+SPORE_CLIENT_LIBS ?= ../..
+TARGET           := spore-template-c$(EXEEXT)
+
+CPPFLAGS += -I"$(SPORE_CLIENT_LIBS)/spore_c/include"
+CFLAGS   ?= -std=c11 -Wall -Wextra
+
+SPORE_C  := $(SPORE_CLIENT_LIBS)/dist/libspore_c.a
+PARSER   := $(SPORE_CLIENT_LIBS)/dist/libspore_parser.a
+
+.PHONY: all clean
+all: $(TARGET)
+
+$(TARGET): main.o $(SPORE_C) $(PARSER)
+	$(CXX) $(ARCH_FLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS) $(SYSTEM_LIBS)
+
+main.o: main.c $(SPORE_CLIENT_LIBS)/spore_c/include/spore_c.h $(MAKEFILE_LIST)
+	$(CC) $(ARCH_FLAGS) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+clean:
+ifeq ($(EXEEXT),.exe)
+	@powershell.exe -NoProfile -Command "$(foreach file,main.o $(TARGET),if (Test-Path -LiteralPath '$(file)' -ErrorAction Stop) { Remove-Item -LiteralPath '$(file)' -Force -ErrorAction Stop };)"
+else
+	$(RM) main.o $(TARGET)
+endif

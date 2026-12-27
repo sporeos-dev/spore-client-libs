@@ -1,0 +1,5 @@
+# Toolchain: native GNU-compatible C/C++ compiler on Windows (ARM64).
+EXEEXT      := .exe
+SYSTEM_LIBS := -pthread -lws2_32
+
+include Makefile.common
