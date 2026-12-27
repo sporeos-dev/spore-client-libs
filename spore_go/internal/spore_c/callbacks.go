@@ -13,6 +13,7 @@ extern spore_handler_t* registerResponseHandler(spore_client_t* c);
 extern spore_handler_t* registerStreamHandler(spore_client_t* c);
 extern spore_handler_t* registerStreamOpenHandler(spore_client_t* c);
 extern spore_handler_t* registerStreamCloseHandler(spore_client_t* c);
+extern spore_handler_t* registerWatchHandler(spore_client_t* c, spore_watch_kind_t kind);
 extern spore_handler_t* registerWitnessHandler(spore_client_t* c);
 extern spore_handler_t* registerPublishHandler(spore_client_t* c);
 extern spore_handler_t* registerParseErrorHandler(spore_client_t* c);
@@ -27,6 +28,7 @@ import (
 type RequestHandler func(c *Client, r *Request)
 type ResponseHandler func(c *Client, r *Response, e *ResponseError)
 type StreamHandler func(c *Client, handle, command, field, text, raw string)
+type WatchHandler func(c *Client, frame WatchFrame)
 type WitnessHandler func(c *Client, w *Witness)
 type PublishHandler func(c *Client, p *Publish)
 type ParseErrorHandler func(c *Client, code, what, raw string)
@@ -42,12 +44,19 @@ const (
 	witnessHandlerType
 	publishHandlerType
 	parseErrorHandlerType
+	watchHandlerType
 )
 
 type Handler struct {
-	client *Client
-	type_  handlerType
-	id     uint64
+	client    *Client
+	type_     handlerType
+	id        uint64
+	watchKind WatchKind
+}
+
+type watchHandlerKey struct {
+	client uintptr
+	kind   WatchKind
 }
 
 var (
@@ -63,6 +72,7 @@ var (
 	publishHandlers     = make(map[uintptr]map[uint64]PublishHandler)
 	parseErrorHandlers  = make(map[uintptr]map[uint64]ParseErrorHandler)
 	readyHandlers       = make(map[uintptr]ReadyHandler)
+	watchHandlers       = make(map[watchHandlerKey]map[uint64]WatchHandler)
 
 	requestBridges     = make(map[uintptr]*C.spore_handler_t)
 	responseBridges    = make(map[uintptr]*C.spore_handler_t)
@@ -72,6 +82,7 @@ var (
 	witnessBridges     = make(map[uintptr]*C.spore_handler_t)
 	publishBridges     = make(map[uintptr]*C.spore_handler_t)
 	parseErrorBridges  = make(map[uintptr]*C.spore_handler_t)
+	watchBridges       = make(map[watchHandlerKey]*C.spore_handler_t)
 )
 
 func key(c *Client) uintptr { return uintptr(unsafe.Pointer(c)) }
@@ -140,6 +151,25 @@ func dispatchStream(c *Client, registrations map[uintptr]map[uint64]StreamHandle
 	handlersMu.Unlock()
 	for _, fn := range handlers {
 		fn(c, handle, command, field, text, raw)
+	}
+}
+
+//export goWatchBridge
+func goWatchBridge(c *C.spore_client_t, frame *C.spore_watch_t) {
+	kind := WatchKind(C.spore_watch_get_kind(frame))
+	k := watchHandlerKey{key(c), kind}
+	handlersMu.Lock()
+	handlers := make([]WatchHandler, 0, len(watchHandlers[k]))
+	for _, fn := range watchHandlers[k] {
+		handlers = append(handlers, fn)
+	}
+	handlersMu.Unlock()
+	if len(handlers) == 0 {
+		return
+	}
+	snapshot := copyWatchFrame(frame, kind)
+	for _, fn := range handlers {
+		fn(c, snapshot)
 	}
 }
 
@@ -242,6 +272,26 @@ func clientOnStream(c *Client, fn StreamHandler, kind handlerType, registrations
 	id := nextID()
 	registrations[clientKey][id] = fn
 	return &Handler{client: c, type_: kind, id: id}
+}
+
+func ClientOnWatch(c *Client, kind WatchKind, fn WatchHandler) *Handler {
+	if c == nil || fn == nil {
+		return nil
+	}
+	k := watchHandlerKey{key(c), kind}
+	handlersMu.Lock()
+	defer handlersMu.Unlock()
+	if watchHandlers[k] == nil {
+		bridge := C.registerWatchHandler(c, C.spore_watch_kind_t(kind))
+		if bridge == nil {
+			return nil
+		}
+		watchHandlers[k] = make(map[uint64]WatchHandler)
+		watchBridges[k] = bridge
+	}
+	id := nextID()
+	watchHandlers[k][id] = fn
+	return &Handler{client: c, type_: watchHandlerType, id: id, watchKind: kind}
 }
 
 func ClientOnWitness(c *Client, fn WitnessHandler) *Handler {
@@ -349,6 +399,16 @@ func ClientOffHandler(c *Client, h *Handler) {
 			delete(registrations, clientKey)
 			delete(bridges, clientKey)
 		}
+	case watchHandlerType:
+		k := watchHandlerKey{clientKey, h.watchKind}
+		if handlers := watchHandlers[k]; handlers != nil {
+			delete(handlers, h.id)
+			if len(handlers) == 0 {
+				C.spore_client_unregister_handler(c, watchBridges[k])
+				delete(watchHandlers, k)
+				delete(watchBridges, k)
+			}
+		}
 	case witnessHandlerType:
 		handlers, ok := witnessHandlers[clientKey]
 		if !ok {
@@ -407,4 +467,9 @@ func clearClientHandlers(c *Client) {
 	delete(witnessBridges, clientKey)
 	delete(publishBridges, clientKey)
 	delete(parseErrorBridges, clientKey)
+	for _, kind := range [...]WatchKind{WatchAttach, WatchDetach, WatchEmit, WatchEnd} {
+		k := watchHandlerKey{clientKey, kind}
+		delete(watchHandlers, k)
+		delete(watchBridges, k)
+	}
 }

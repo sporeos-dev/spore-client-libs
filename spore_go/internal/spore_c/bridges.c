@@ -21,6 +21,23 @@ spore_handler_t* registerStreamOpenHandler(spore_client_t* c) {
 spore_handler_t* registerStreamCloseHandler(spore_client_t* c) {
     return spore_client_register_stream_close_handler(c, (spore_stream_fn)goStreamCloseBridge);
 }
+static void watchBridge(spore_client_t* c, const spore_watch_t* frame) {
+    goWatchBridge(c, (spore_watch_t*)frame);
+}
+spore_handler_t* registerWatchHandler(spore_client_t* c, spore_watch_kind_t kind) {
+    switch (kind) {
+        case SPORE_WATCH_ATTACH:
+            return spore_client_register_watch_attach_handler(c, watchBridge);
+        case SPORE_WATCH_DETACH:
+            return spore_client_register_watch_detach_handler(c, watchBridge);
+        case SPORE_WATCH_EMIT:
+            return spore_client_register_watch_emit_handler(c, watchBridge);
+        case SPORE_WATCH_END:
+            return spore_client_register_watch_end_handler(c, watchBridge);
+        default:
+            return NULL;
+    }
+}
 spore_handler_t* registerWitnessHandler(spore_client_t* c) {
     return spore_client_register_witness_handler(c, (spore_witness_fn)goWitnessBridge);
 }
