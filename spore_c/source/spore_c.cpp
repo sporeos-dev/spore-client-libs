@@ -3,6 +3,7 @@
 
 #include "spore_c.h"
 #include "defs.h"
+#include "parsed_message_util.h"
 #include "spore_parser.h"
 #include <iostream>
 
@@ -25,24 +26,6 @@ static void parseRaw(spore_parser_t* parser, const char* raw, size_t size, spore
     if (!input.empty() && input.back() == '\n')
         input.pop_back();
     spore_parse(parser, input.data(), input.size(), message);
-}
-
-// Populate a Message from a parsed spore_message_t (args + flags).
-static void populateMessage(spore::Message& msg, spore_message_t* m, bool skipErrorFields = false)
-{
-    msg.setCommand(spore_message_get_capability(m) ? spore_message_get_capability(m) : "");
-    msg.setHandle(spore_message_get_handle(m) ? spore_message_get_handle(m) : "");
-    size_t nArgs = 0;
-    const spore_arg_t* args = spore_message_get_args(m, &nArgs);
-    for (size_t i = 0; i < nArgs; ++i)
-    {
-        std::string_view key(args[i].pKey);
-        if (!skipErrorFields || (key != "code" && key != "what"))
-            msg.addArg(key, args[i].pValue);
-    }
-    size_t nFlags = 0;
-    const char** flags = spore_message_get_flags(m, &nFlags);
-    for (size_t i = 0; i < nFlags; ++i) msg.addFlag(flags[i]);
 }
 
 static size_t copyArgIds(const spore::Message& msg, const char** out, size_t capacity)
@@ -92,6 +75,7 @@ SPORE_MESSAGE_ACCESSORS(response, spore_response_t, response)
 SPORE_MESSAGE_ACCESSORS(response_error, spore_response_error_t, error)
 SPORE_MESSAGE_ACCESSORS(witness, spore_witness_t, witness)
 SPORE_MESSAGE_ACCESSORS(publish, spore_publish_t, publish)
+SPORE_MESSAGE_ACCESSORS(watch, spore_watch_t, watch)
 
 #undef SPORE_MESSAGE_ACCESSORS
 
@@ -187,6 +171,34 @@ spore_handler_t* spore_client_register_stream_close_handler(spore_client_t* hCli
     if (!hClient || !fn)
         return nullptr;
     return hClient->client.registerStreamCloseHandler(fn);
+}
+
+spore_handler_t* spore_client_register_watch_attach_handler(spore_client_t* hClient, spore_watch_fn fn)
+{
+    if (!hClient || !fn)
+        return nullptr;
+    return hClient->client.registerWatchHandler(SPORE_WATCH_ATTACH, fn);
+}
+
+spore_handler_t* spore_client_register_watch_detach_handler(spore_client_t* hClient, spore_watch_fn fn)
+{
+    if (!hClient || !fn)
+        return nullptr;
+    return hClient->client.registerWatchHandler(SPORE_WATCH_DETACH, fn);
+}
+
+spore_handler_t* spore_client_register_watch_emit_handler(spore_client_t* hClient, spore_watch_fn fn)
+{
+    if (!hClient || !fn)
+        return nullptr;
+    return hClient->client.registerWatchHandler(SPORE_WATCH_EMIT, fn);
+}
+
+spore_handler_t* spore_client_register_watch_end_handler(spore_client_t* hClient, spore_watch_fn fn)
+{
+    if (!hClient || !fn)
+        return nullptr;
+    return hClient->client.registerWatchHandler(SPORE_WATCH_END, fn);
 }
 
 const char* spore_stream_get_handle(const spore_stream_t* hStream)
@@ -296,7 +308,7 @@ spore_request_t* spore_request_create_from_raw(const char* pRaw, size_t sz)
     if (spore_parser_get_type(p) == SPORE_PARSER_TYPE_REQUEST)
     {
         result = new spore_request_t{};
-        populateMessage(result->request, m);
+        spore::populateMessage(result->request, m);
         result->request.setRaw(std::string_view(pRaw, sz));
     }
     spore_message_destroy(m);
@@ -460,7 +472,7 @@ spore_response_t* spore_response_create_from_raw(const char* pRaw, size_t sz)
     if (spore_parser_get_type(p) == SPORE_PARSER_TYPE_RESPONSE)
     {
         result = new spore_response_t{};
-        populateMessage(result->response, m);
+        spore::populateMessage(result->response, m);
         result->response.setRaw(std::string_view(pRaw, sz));
     }
     spore_message_destroy(m);
@@ -581,7 +593,7 @@ spore_response_error_t* spore_response_error_create_from_raw(const char* pRaw, s
     if (spore_parser_get_type(p) == SPORE_PARSER_TYPE_RESPONSE)
     {
         result = new spore_response_error_t{};
-        populateMessage(result->error, m, true);
+        spore::populateMessage(result->error, m, true);
         result->error.setRaw(std::string_view(pRaw, sz));
         // extract code and what from the args map into dedicated fields
         size_t n = 0;
@@ -915,4 +927,152 @@ const char* spore_publish_get_serialized(const spore_publish_t* hPublish)
     if (!hPublish)
         return nullptr;
     return hPublish->publish.getSerialized();
+}
+
+// ============================================================
+// watches
+// ============================================================
+
+static bool validWatchToken(const char* token, bool allowLeadingTilde = false)
+{
+    return token && *token && (allowLeadingTilde || *token != '~') &&
+           std::string_view(token).find_first_of(" \t\r\n\v\f:<>=\"'[]{}|") == std::string_view::npos;
+}
+
+static spore_watch_t* createWatch(spore_watch_kind_t kind, const char* handle,
+                                 const char* capability = nullptr)
+{
+    if (!validWatchToken(handle, true) ||
+        (kind == SPORE_WATCH_ATTACH && !validWatchToken(capability)))
+        return nullptr;
+    auto* watch = new spore_watch_t{spore::Watch(kind)};
+    watch->watch.setHandle(handle);
+    if (capability)
+        watch->watch.setCommand(capability);
+    return watch;
+}
+
+spore_watch_t* spore_watch_attach_create(const char* pCapability, const char* pHandle)
+{
+    return createWatch(SPORE_WATCH_ATTACH, pHandle, pCapability);
+}
+
+spore_watch_t* spore_watch_detach_create(const char* pHandle)
+{
+    return createWatch(SPORE_WATCH_DETACH, pHandle);
+}
+
+spore_watch_t* spore_watch_emit_create(const char* pHandle)
+{
+    return createWatch(SPORE_WATCH_EMIT, pHandle);
+}
+
+spore_watch_t* spore_watch_end_create(const char* pHandle)
+{
+    return createWatch(SPORE_WATCH_END, pHandle);
+}
+
+void spore_watch_destroy(spore_watch_t* hWatch)
+{
+    delete hWatch;
+}
+
+bool spore_watch_add_arg(spore_watch_t* hWatch, const char* pKey, const char* pValue)
+{
+    if (!hWatch || hWatch->watch.getKind() == SPORE_WATCH_DETACH ||
+        !validWatchToken(pKey) || !pValue)
+        return false;
+    hWatch->watch.addArg(pKey, pValue);
+    return true;
+}
+
+bool spore_watch_add_flag(spore_watch_t* hWatch, const char* pFlag)
+{
+    if (!hWatch || hWatch->watch.getKind() == SPORE_WATCH_DETACH || !validWatchToken(pFlag))
+        return false;
+    hWatch->watch.addFlag(pFlag);
+    return true;
+}
+
+spore_watch_kind_t spore_watch_get_kind(const spore_watch_t* hWatch)
+{
+    return hWatch ? hWatch->watch.getKind() : SPORE_WATCH_UNKNOWN;
+}
+
+const char* spore_watch_get_capability(const spore_watch_t* hWatch)
+{
+    return hWatch ? sv(hWatch->watch.getCommand()) : nullptr;
+}
+
+const char* spore_watch_get_handle(const spore_watch_t* hWatch)
+{
+    return hWatch ? sv(hWatch->watch.getHandle()) : nullptr;
+}
+
+const char* spore_watch_get_arg(const spore_watch_t* hWatch, const char* pKey)
+{
+    return hWatch && pKey ? hWatch->watch.getArg(pKey).data() : nullptr;
+}
+
+bool spore_watch_has_flag(const spore_watch_t* hWatch, const char* pFlag)
+{
+    return hWatch && pFlag && hWatch->watch.hasFlag(pFlag);
+}
+
+void spore_watch_serialize(spore_watch_t* hWatch)
+{
+    if (hWatch)
+        hWatch->watch.serialize();
+}
+
+const char* spore_watch_get_serialized(const spore_watch_t* hWatch)
+{
+    return hWatch ? hWatch->watch.getSerialized() : nullptr;
+}
+
+static spore_watch_result_t sendWatchFrame(spore_client_t* client, std::string_view frame)
+{
+    if (!client || frame.empty())
+        return SPORE_WATCH_INVALID_ARGUMENT;
+    switch (client->client.sendRawChecked(frame.data(), frame.size()))
+    {
+        case SPORE_STREAM_OK: return SPORE_WATCH_OK;
+        case SPORE_STREAM_NOT_CONNECTED: return SPORE_WATCH_NOT_CONNECTED;
+        default: return SPORE_WATCH_SEND_FAILED;
+    }
+}
+
+spore_watch_result_t spore_watch_send(spore_client_t* hClient, const spore_watch_t* hWatch)
+{
+    if (!hWatch)
+        return SPORE_WATCH_INVALID_ARGUMENT;
+    return sendWatchFrame(hClient, hWatch->watch.toWire());
+}
+
+spore_watch_result_t spore_watch_accept(spore_client_t* hClient, const spore_watch_t* hAttach)
+{
+    if (spore_watch_get_kind(hAttach) != SPORE_WATCH_ATTACH)
+        return SPORE_WATCH_INVALID_ARGUMENT;
+    spore::Response response;
+    response.setCommand(hAttach->watch.getCommand());
+    response.setHandle(hAttach->watch.getHandle());
+    response.serialize();
+    return sendWatchFrame(hClient, response.getSerialized());
+}
+
+spore_watch_result_t spore_watch_reject(spore_client_t* hClient,
+                                        const spore_watch_t* hAttach,
+                                        const char* pCode,
+                                        const char* pWhat)
+{
+    if (spore_watch_get_kind(hAttach) != SPORE_WATCH_ATTACH ||
+        !validWatchToken(pCode) || !pWhat || !*pWhat)
+        return SPORE_WATCH_INVALID_ARGUMENT;
+    spore::ResponseError error;
+    error.setCommand(hAttach->watch.getCommand());
+    error.setHandle(hAttach->watch.getHandle());
+    error.setCode(pCode);
+    error.setWhat(pWhat);
+    error.serialize();
+    return sendWatchFrame(hClient, error.getSerialized());
 }

@@ -11,6 +11,7 @@
 #include "stream.h"
 #include "witness.h"
 #include "publish.h"
+#include "watch.h"
 
 // Full definitions for all opaque types forward-declared in spore_c.h.
 
@@ -31,14 +32,17 @@ struct spore_handler_t
         stream_close,
         witness,
         publish,
-        parse_error
+        parse_error,
+        watch
     } type;
     int id;
+    spore_watch_kind_t watchKind;
     union
     {
         spore_request_fn onRequest;
         spore_response_fn onResponse;
         spore_stream_fn onStream;
+        spore_watch_fn onWatch;
         spore_witness_fn onWitness;
         spore_publish_fn onPublish;
         spore_parse_error_fn onParseError;
@@ -73,4 +77,9 @@ struct spore_witness_t
 struct spore_publish_t
 {
     spore::Publish publish;
+};
+
+struct spore_watch_t
+{
+    spore::Watch watch;
 };

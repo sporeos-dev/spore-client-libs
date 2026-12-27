@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "defs.h"
+#include "parsed_message_util.h"
 #include "spore_parser.h"
 #include <algorithm>
 #include <chrono>
@@ -44,6 +45,7 @@ namespace spore
         for (auto* h : streamHandlers) delete h;
         for (auto* h : streamOpenHandlers) delete h;
         for (auto* h : streamCloseHandlers) delete h;
+        for (auto* h : watchHandlers) delete h;
         for (auto* h : witnessHandlers) delete h;
         for (auto* h : publishHandlers) delete h;
         for (auto* h : parseErrorHandlers) delete h;
@@ -260,6 +262,18 @@ namespace spore
         return h;
     }
 
+    spore_handler_t* Client::registerWatchHandler(spore_watch_kind_t kind, spore_watch_fn fn)
+    {
+        auto* h = new spore_handler_t{};
+        h->type = spore_handler_t::type_t::watch;
+        h->id = nextId++;
+        h->watchKind = kind;
+        h->onWatch = fn;
+        std::lock_guard<std::mutex> lk(watchHandlersMu);
+        watchHandlers.push_back(h);
+        return h;
+    }
+
     spore_handler_t* Client::registerWitnessHandler(spore_witness_fn fn)
     {
         auto* h = new spore_handler_t{};
@@ -329,6 +343,12 @@ namespace spore
             {
                 std::lock_guard<std::mutex> lk(streamHandlersMu);
                 erase(streamCloseHandlers);
+                break;
+            }
+            case spore_handler_t::type_t::watch:
+            {
+                std::lock_guard<std::mutex> lk(watchHandlersMu);
+                erase(watchHandlers);
                 break;
             }
             case spore_handler_t::type_t::witness:
@@ -479,6 +499,18 @@ namespace spore
         readyFn = fn;
     }
 
+    static spore_watch_kind_t watchKind(spore_parser_type_t type)
+    {
+        switch (type)
+        {
+            case SPORE_PARSER_TYPE_WATCH_ATTACH: return SPORE_WATCH_ATTACH;
+            case SPORE_PARSER_TYPE_WATCH_DETACH: return SPORE_WATCH_DETACH;
+            case SPORE_PARSER_TYPE_WATCH_EMIT:   return SPORE_WATCH_EMIT;
+            case SPORE_PARSER_TYPE_WATCH_END:    return SPORE_WATCH_END;
+            default: return SPORE_WATCH_UNKNOWN;
+        }
+    }
+
     void Client::listen()
     {
         errorCode.clear();
@@ -585,6 +617,27 @@ namespace spore
                             spore_stream_t stream{Stream(handle ? handle : "", field ? field : "",
                                 std::string_view(text, size), command ? command : "", line)};
                             for (auto fn : handlers) fn(self, &stream);
+                        }
+                        break;
+                    }
+                    case SPORE_PARSER_TYPE_WATCH_ATTACH:
+                    case SPORE_PARSER_TYPE_WATCH_DETACH:
+                    case SPORE_PARSER_TYPE_WATCH_EMIT:
+                    case SPORE_PARSER_TYPE_WATCH_END:
+                    {
+                        const auto kind = watchKind(spore_parser_get_type(parser));
+                        std::vector<spore_watch_fn> handlers;
+                        {
+                            std::lock_guard<std::mutex> lk(watchHandlersMu);
+                            for (auto* h : watchHandlers)
+                                if (h->watchKind == kind) handlers.push_back(h->onWatch);
+                        }
+                        if (!handlers.empty())
+                        {
+                            spore_watch_t watch{Watch(kind)};
+                            watch.watch.setRaw(rawLine);
+                            populateMessage(watch.watch, msg);
+                            for (auto fn : handlers) fn(self, &watch);
                         }
                         break;
                     }

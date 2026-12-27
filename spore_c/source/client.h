@@ -45,6 +45,7 @@ namespace spore
         spore_handler_t* registerStreamHandler(spore_stream_fn fn);
         spore_handler_t* registerStreamOpenHandler(spore_stream_fn fn);
         spore_handler_t* registerStreamCloseHandler(spore_stream_fn fn);
+        spore_handler_t* registerWatchHandler(spore_watch_kind_t kind, spore_watch_fn fn);
         spore_handler_t* registerWitnessHandler(spore_witness_fn fn);
         spore_handler_t* registerPublishHandler(spore_publish_fn fn);
         spore_handler_t* registerParseErrorHandler(spore_parse_error_fn fn);
@@ -99,6 +100,8 @@ namespace spore
         std::vector<spore_handler_t*> streamHandlers;
         std::vector<spore_handler_t*> streamOpenHandlers;
         std::vector<spore_handler_t*> streamCloseHandlers;
+        std::mutex watchHandlersMu;
+        std::vector<spore_handler_t*> watchHandlers;
         std::vector<spore_handler_t*> witnessHandlers;
         std::vector<spore_handler_t*> publishHandlers;
         std::vector<spore_handler_t*> parseErrorHandlers;

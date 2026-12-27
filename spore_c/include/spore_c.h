@@ -27,6 +27,7 @@ extern "C"
     typedef struct spore_witness_t spore_witness_t;
     typedef struct spore_publish_t spore_publish_t;
     typedef struct spore_stream_t spore_stream_t;
+    typedef struct spore_watch_t spore_watch_t;
 
     typedef struct spore_string_view_t
     {
@@ -58,6 +59,23 @@ extern "C"
         spore_string_view_t value;  // Used only for an ordinary argument.
     } spore_stream_option_t;
 
+    typedef enum spore_watch_kind_t
+    {
+        SPORE_WATCH_UNKNOWN,
+        SPORE_WATCH_ATTACH,
+        SPORE_WATCH_DETACH,
+        SPORE_WATCH_EMIT,
+        SPORE_WATCH_END
+    } spore_watch_kind_t;
+
+    typedef enum spore_watch_result_t
+    {
+        SPORE_WATCH_OK,
+        SPORE_WATCH_INVALID_ARGUMENT,
+        SPORE_WATCH_NOT_CONNECTED,
+        SPORE_WATCH_SEND_FAILED
+    } spore_watch_result_t;
+
     // handlers
     typedef void (*spore_request_fn)(spore_client_t* hClient, const spore_request_t* hRequest);
     typedef void (*spore_response_fn)(spore_client_t* hClient,
@@ -65,6 +83,8 @@ extern "C"
                                       const spore_response_error_t* hError);
     // The chunk and its contents are borrowed and valid only during the callback.
     typedef void (*spore_stream_fn)(spore_client_t* hClient, const spore_stream_t* hStream);
+    // The frame and its contents are borrowed and valid only during the callback.
+    typedef void (*spore_watch_fn)(spore_client_t* hClient, const spore_watch_t* hWatch);
     typedef void (*spore_witness_fn)(spore_client_t* hClient, const spore_witness_t* hWitness);
     typedef void (*spore_publish_fn)(spore_client_t* hClient, const spore_publish_t* hPublish);
     typedef void (*spore_parse_error_fn)(spore_client_t* hClient,
@@ -105,6 +125,15 @@ extern "C"
                                                                spore_stream_fn fn);
     spore_handler_t* spore_client_register_stream_close_handler(spore_client_t* hClient,
                                                                 spore_stream_fn fn);
+    // Providers receive attach/detach; callers receive emit/end.
+    spore_handler_t* spore_client_register_watch_attach_handler(spore_client_t* hClient,
+                                                                spore_watch_fn fn);
+    spore_handler_t* spore_client_register_watch_detach_handler(spore_client_t* hClient,
+                                                                spore_watch_fn fn);
+    spore_handler_t* spore_client_register_watch_emit_handler(spore_client_t* hClient,
+                                                              spore_watch_fn fn);
+    spore_handler_t* spore_client_register_watch_end_handler(spore_client_t* hClient,
+                                                             spore_watch_fn fn);
     spore_handler_t* spore_client_register_publish_handler(spore_client_t* hClient,
                                                            spore_publish_fn fn);
     spore_handler_t* spore_client_register_parse_error_handler(spore_client_t* hClient,
@@ -375,6 +404,46 @@ extern "C"
     // serialize
     void spore_publish_serialize(spore_publish_t* hPublish);
     const char* spore_publish_get_serialized(const spore_publish_t* hPublish);
+
+    //
+    //
+    // watches
+    //
+
+    // Builders copy their inputs and return an owned frame, or null on invalid input.
+    // Pass the handle without its wire '~' prefix. Destroying a frame sends nothing.
+    spore_watch_t* spore_watch_attach_create(const char* pCapability, const char* pHandle);
+    spore_watch_t* spore_watch_detach_create(const char* pHandle);
+    spore_watch_t* spore_watch_emit_create(const char* pHandle);
+    spore_watch_t* spore_watch_end_create(const char* pHandle);
+    void spore_watch_destroy(spore_watch_t* hWatch);
+
+    // Return false on invalid input or an attempt to add payload to detach.
+    bool spore_watch_add_arg(spore_watch_t* hWatch, const char* pKey, const char* pValue);
+    bool spore_watch_add_flag(spore_watch_t* hWatch, const char* pFlag);
+
+    spore_watch_kind_t spore_watch_get_kind(const spore_watch_t* hWatch);
+    const char* spore_watch_get_capability(const spore_watch_t* hWatch);  // Attach only.
+    const char* spore_watch_get_handle(const spore_watch_t* hWatch);
+    const char* spore_watch_get_arg(const spore_watch_t* hWatch, const char* pKey);
+    bool spore_watch_has_flag(const spore_watch_t* hWatch, const char* pFlag);
+    size_t spore_watch_get_arg_ids(const spore_watch_t* hWatch, const char** out, size_t capacity);
+    size_t spore_watch_get_flags(const spore_watch_t* hWatch, const char** out, size_t capacity);
+    const char* spore_watch_get_raw(const spore_watch_t* hWatch, size_t* size);
+
+    void spore_watch_serialize(spore_watch_t* hWatch);
+    const char* spore_watch_get_serialized(const spore_watch_t* hWatch);
+
+    // Sends one frame; results belong to the operation. The application owns watch state:
+    // detach only requests a stop, and end is terminal and may carry a final event.
+    spore_watch_result_t spore_watch_send(spore_client_t* hClient, const spore_watch_t* hWatch);
+    // Reply to an attach with an ordinary ok/error response. The caller receives it through
+    // the response handler and matches it by handle. An ok response does not end the watch.
+    spore_watch_result_t spore_watch_accept(spore_client_t* hClient, const spore_watch_t* hAttach);
+    spore_watch_result_t spore_watch_reject(spore_client_t* hClient,
+                                            const spore_watch_t* hAttach,
+                                            const char* pCode,
+                                            const char* pWhat);
 
 #ifdef __cplusplus
 }
