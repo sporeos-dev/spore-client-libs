@@ -73,12 +73,6 @@ namespace spore
         streamFields.emplace_back(field);
     }
 
-    void message::clearStreamFields()
-    {
-        streamFields.clear();
-        streamFieldsC.clear();
-    }
-
     void message::addArg(std::string_view key, std::string_view value)
     {
         args.emplace_back(key, value);

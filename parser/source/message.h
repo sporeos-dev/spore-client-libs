@@ -45,7 +45,6 @@ namespace spore
         void setStreamField(std::string_view field);
         void setStreamText(std::string_view text);
         void addStreamField(std::string_view field);
-        void clearStreamFields();
         void addArg(std::string_view key, std::string_view value);
         void addFlag(std::string_view flag);
     };
