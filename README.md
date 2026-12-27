@@ -17,7 +17,8 @@ Client libraries for building Spore OS nodes.
 
 | Library | Language | Docs |
 | :--- | :--- | :--- |
-| `go/` | Go | [go/README.md](go/README.md) |
+| `spore_c/` | C | [C quick reference](spore_c/README.md) |
+| `spore_go/` | Go | [Go quick reference](spore_go/README.md) |
 
 ---
 
