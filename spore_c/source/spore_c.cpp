@@ -144,6 +144,20 @@ spore_handler_t* spore_client_register_request_handler(spore_client_t* hClient, 
     return hClient->client.registerRequestHandler(fn);
 }
 
+spore_handler_t* spore_client_register_guard_handler(spore_client_t* hClient, spore_request_fn fn)
+{
+    if (!hClient || !fn)
+        return nullptr;
+    return hClient->client.registerGuardHandler(fn);
+}
+
+spore_handler_t* spore_client_register_mutate_handler(spore_client_t* hClient, spore_request_fn fn)
+{
+    if (!hClient || !fn)
+        return nullptr;
+    return hClient->client.registerMutateHandler(fn);
+}
+
 spore_handler_t* spore_client_register_response_handler(spore_client_t* hClient,
                                                         spore_response_fn fn)
 {

@@ -115,6 +115,12 @@ extern "C"
     // handlers
     spore_handler_t* spore_client_register_request_handler(spore_client_t* hClient,
                                                            spore_request_fn fn);
+    // Guard checks are borrowed requests; reply on the check's handle.
+    spore_handler_t* spore_client_register_guard_handler(spore_client_t* hClient,
+                                                         spore_request_fn fn);
+    // Mutations are borrowed requests; reply on the mutation's handle with only the argument patch.
+    spore_handler_t* spore_client_register_mutate_handler(spore_client_t* hClient,
+                                                          spore_request_fn fn);
     spore_handler_t* spore_client_register_witness_handler(spore_client_t* hClient,
                                                            spore_witness_fn fn);
     spore_handler_t* spore_client_register_response_handler(spore_client_t* hClient,

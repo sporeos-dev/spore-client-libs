@@ -41,6 +41,8 @@ namespace spore
         void disconnect();
 
         spore_handler_t* registerRequestHandler(spore_request_fn fn);
+        spore_handler_t* registerGuardHandler(spore_request_fn fn);
+        spore_handler_t* registerMutateHandler(spore_request_fn fn);
         spore_handler_t* registerResponseHandler(spore_response_fn fn);
         spore_handler_t* registerStreamHandler(spore_stream_fn fn);
         spore_handler_t* registerStreamOpenHandler(spore_stream_fn fn);
@@ -95,6 +97,10 @@ namespace spore
         std::map<std::string, Waiter*> waiters;  // handle -> waiter
 
         std::vector<spore_handler_t*> requestHandlers;
+        std::mutex guardHandlersMu;
+        std::vector<spore_handler_t*> guardHandlers;
+        std::mutex mutateHandlersMu;
+        std::vector<spore_handler_t*> mutateHandlers;
         std::vector<spore_handler_t*> responseHandlers;
         std::mutex streamHandlersMu;
         std::vector<spore_handler_t*> streamHandlers;

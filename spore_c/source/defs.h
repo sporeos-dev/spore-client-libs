@@ -33,7 +33,9 @@ struct spore_handler_t
         witness,
         publish,
         parse_error,
-        watch
+        watch,
+        guard,
+        mutate
     } type;
     int id;
     spore_watch_kind_t watchKind;

@@ -41,6 +41,8 @@ namespace spore
     {
         disconnect();
         for (auto* h : requestHandlers) delete h;
+        for (auto* h : guardHandlers) delete h;
+        for (auto* h : mutateHandlers) delete h;
         for (auto* h : responseHandlers) delete h;
         for (auto* h : streamHandlers) delete h;
         for (auto* h : streamOpenHandlers) delete h;
@@ -219,6 +221,28 @@ namespace spore
         return h;
     }
 
+    spore_handler_t* Client::registerGuardHandler(spore_request_fn fn)
+    {
+        auto* h = new spore_handler_t{};
+        h->type = spore_handler_t::type_t::guard;
+        h->id = nextId++;
+        h->onRequest = fn;
+        std::lock_guard<std::mutex> lk(guardHandlersMu);
+        guardHandlers.push_back(h);
+        return h;
+    }
+
+    spore_handler_t* Client::registerMutateHandler(spore_request_fn fn)
+    {
+        auto* h = new spore_handler_t{};
+        h->type = spore_handler_t::type_t::mutate;
+        h->id = nextId++;
+        h->onRequest = fn;
+        std::lock_guard<std::mutex> lk(mutateHandlersMu);
+        mutateHandlers.push_back(h);
+        return h;
+    }
+
     spore_handler_t* Client::registerResponseHandler(spore_response_fn fn)
     {
         auto* h = new spore_handler_t{};
@@ -324,6 +348,18 @@ namespace spore
             case spore_handler_t::type_t::request:
                 erase(requestHandlers);
                 break;
+            case spore_handler_t::type_t::guard:
+            {
+                std::lock_guard<std::mutex> lk(guardHandlersMu);
+                erase(guardHandlers);
+                break;
+            }
+            case spore_handler_t::type_t::mutate:
+            {
+                std::lock_guard<std::mutex> lk(mutateHandlersMu);
+                erase(mutateHandlers);
+                break;
+            }
             case spore_handler_t::type_t::response:
                 erase(responseHandlers);
                 break;
@@ -641,6 +677,8 @@ namespace spore
                         }
                         break;
                     }
+                    case SPORE_PARSER_TYPE_GUARD_CHECK:
+                    case SPORE_PARSER_TYPE_MUTATE:
                     case SPORE_PARSER_TYPE_REQUEST:
                     {
                         spore_request_t req{};
@@ -657,7 +695,28 @@ namespace spore
                         size_t nf = 0;
                         const char** flags = spore_message_get_flags(msg, &nf);
                         for (size_t i = 0; i < nf; ++i) req.request.addFlag(flags[i]);
-                        for (auto* h : requestHandlers) h->onRequest(self, &req);
+                        if (spore_parser_get_type(parser) == SPORE_PARSER_TYPE_GUARD_CHECK)
+                        {
+                            std::vector<spore_request_fn> handlers;
+                            {
+                                std::lock_guard<std::mutex> lk(guardHandlersMu);
+                                for (auto* h : guardHandlers) handlers.push_back(h->onRequest);
+                            }
+                            for (auto fn : handlers) fn(self, &req);
+                        }
+                        else if (spore_parser_get_type(parser) == SPORE_PARSER_TYPE_MUTATE)
+                        {
+                            std::vector<spore_request_fn> handlers;
+                            {
+                                std::lock_guard<std::mutex> lk(mutateHandlersMu);
+                                for (auto* h : mutateHandlers) handlers.push_back(h->onRequest);
+                            }
+                            for (auto fn : handlers) fn(self, &req);
+                        }
+                        else
+                        {
+                            for (auto* h : requestHandlers) h->onRequest(self, &req);
+                        }
                         break;
                     }
                     case SPORE_PARSER_TYPE_RESPONSE:

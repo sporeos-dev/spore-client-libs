@@ -25,6 +25,8 @@ namespace spore
             bool malformedStreamChunk = false;
             bool malformedStreamFrame = false;
             bool malformedWatchFrame = false;
+            bool malformedGuardFrame = false;
+            bool malformedMutateFrame = false;
         };
 
     private:
@@ -75,6 +77,8 @@ namespace spore
 
         void tokenize(std::string_view message, std::vector<token_t>& tokens);
         bool parseWatchHeader(spore_message_t* hMessage, const std::vector<token_t>& tokens);
+        bool parseGuardHeader(spore_message_t* hMessage, const std::vector<token_t>& tokens);
+        bool parseMutateHeader(spore_message_t* hMessage, const std::vector<token_t>& tokens);
         void build(spore_message_t* hMessage, const std::vector<token_t>& tokens);
     };
 }  // namespace spore

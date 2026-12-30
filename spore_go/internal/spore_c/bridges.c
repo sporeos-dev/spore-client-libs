@@ -9,6 +9,18 @@
 spore_handler_t* registerRequestHandler(spore_client_t* c) {
     return spore_client_register_request_handler(c, (spore_request_fn)goRequestBridge);
 }
+static void guardBridge(spore_client_t* c, const spore_request_t* r) {
+    goGuardBridge(c, (spore_request_t*)r);
+}
+spore_handler_t* registerGuardHandler(spore_client_t* c) {
+    return spore_client_register_guard_handler(c, guardBridge);
+}
+static void mutateBridge(spore_client_t* c, const spore_request_t* r) {
+    goMutateBridge(c, (spore_request_t*)r);
+}
+spore_handler_t* registerMutateHandler(spore_client_t* c) {
+    return spore_client_register_mutate_handler(c, mutateBridge);
+}
 spore_handler_t* registerResponseHandler(spore_client_t* c) {
     return spore_client_register_response_handler(c, (spore_response_fn)goResponseBridge);
 }

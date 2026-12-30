@@ -9,6 +9,8 @@ package sporec
 
 // defined in bridges.c
 extern spore_handler_t* registerRequestHandler(spore_client_t* c);
+extern spore_handler_t* registerGuardHandler(spore_client_t* c);
+extern spore_handler_t* registerMutateHandler(spore_client_t* c);
 extern spore_handler_t* registerResponseHandler(spore_client_t* c);
 extern spore_handler_t* registerStreamHandler(spore_client_t* c);
 extern spore_handler_t* registerStreamOpenHandler(spore_client_t* c);
@@ -45,6 +47,8 @@ const (
 	publishHandlerType
 	parseErrorHandlerType
 	watchHandlerType
+	guardHandlerType
+	mutateHandlerType
 )
 
 type Handler struct {
@@ -64,6 +68,8 @@ var (
 	nextHandlerID uint64
 
 	requestHandlers     = make(map[uintptr]map[uint64]RequestHandler)
+	guardHandlers       = make(map[uintptr]map[uint64]RequestHandler)
+	mutateHandlers      = make(map[uintptr]map[uint64]RequestHandler)
 	responseHandlers    = make(map[uintptr]map[uint64]ResponseHandler)
 	streamHandlers      = make(map[uintptr]map[uint64]StreamHandler)
 	streamOpenHandlers  = make(map[uintptr]map[uint64]StreamHandler)
@@ -75,6 +81,8 @@ var (
 	watchHandlers       = make(map[watchHandlerKey]map[uint64]WatchHandler)
 
 	requestBridges     = make(map[uintptr]*C.spore_handler_t)
+	guardBridges       = make(map[uintptr]*C.spore_handler_t)
+	mutateBridges      = make(map[uintptr]*C.spore_handler_t)
 	responseBridges    = make(map[uintptr]*C.spore_handler_t)
 	streamBridges      = make(map[uintptr]*C.spore_handler_t)
 	streamOpenBridges  = make(map[uintptr]*C.spore_handler_t)
@@ -94,9 +102,23 @@ func nextID() uint64 {
 
 //export goRequestBridge
 func goRequestBridge(c *C.spore_client_t, r *C.spore_request_t) {
+	dispatchRequest(c, r, requestHandlers)
+}
+
+//export goGuardBridge
+func goGuardBridge(c *C.spore_client_t, r *C.spore_request_t) {
+	dispatchRequest(c, r, guardHandlers)
+}
+
+//export goMutateBridge
+func goMutateBridge(c *C.spore_client_t, r *C.spore_request_t) {
+	dispatchRequest(c, r, mutateHandlers)
+}
+
+func dispatchRequest(c *Client, r *Request, registrations map[uintptr]map[uint64]RequestHandler) {
 	handlersMu.Lock()
-	handlers := make([]RequestHandler, 0, len(requestHandlers[key(c)]))
-	for _, fn := range requestHandlers[key(c)] {
+	handlers := make([]RequestHandler, 0, len(registrations[key(c)]))
+	for _, fn := range registrations[key(c)] {
 		handlers = append(handlers, fn)
 	}
 	handlersMu.Unlock()
@@ -213,16 +235,37 @@ func goParseErrorBridge(c *C.spore_client_t, code *C.char, what *C.char, raw *C.
 }
 
 func ClientOnRequest(c *Client, fn RequestHandler) *Handler {
+	return clientOnRequest(c, fn, requestHandlerType, requestHandlers, requestBridges,
+		func(c *Client) *C.spore_handler_t { return C.registerRequestHandler(c) })
+}
+
+func ClientOnGuard(c *Client, fn RequestHandler) *Handler {
+	return clientOnRequest(c, fn, guardHandlerType, guardHandlers, guardBridges,
+		func(c *Client) *C.spore_handler_t { return C.registerGuardHandler(c) })
+}
+
+func ClientOnMutate(c *Client, fn RequestHandler) *Handler {
+	return clientOnRequest(c, fn, mutateHandlerType, mutateHandlers, mutateBridges,
+		func(c *Client) *C.spore_handler_t { return C.registerMutateHandler(c) })
+}
+
+func clientOnRequest(c *Client, fn RequestHandler, kind handlerType,
+	registrations map[uintptr]map[uint64]RequestHandler, bridges map[uintptr]*C.spore_handler_t,
+	register func(*Client) *C.spore_handler_t) *Handler {
 	handlersMu.Lock()
 	defer handlersMu.Unlock()
 	clientKey := key(c)
-	if requestHandlers[clientKey] == nil {
-		requestHandlers[clientKey] = make(map[uint64]RequestHandler)
-		requestBridges[clientKey] = C.registerRequestHandler(c)
+	if registrations[clientKey] == nil {
+		bridge := register(c)
+		if bridge == nil {
+			return nil
+		}
+		bridges[clientKey] = bridge
+		registrations[clientKey] = make(map[uint64]RequestHandler)
 	}
 	id := nextID()
-	requestHandlers[clientKey][id] = fn
-	return &Handler{client: c, type_: requestHandlerType, id: id}
+	registrations[clientKey][id] = fn
+	return &Handler{client: c, type_: kind, id: id}
 }
 
 func ClientOnResponse(c *Client, fn ResponseHandler) *Handler {
@@ -360,16 +403,22 @@ func ClientOffHandler(c *Client, h *Handler) {
 	defer handlersMu.Unlock()
 	clientKey := key(c)
 	switch h.type_ {
-	case requestHandlerType:
-		handlers, ok := requestHandlers[clientKey]
+	case requestHandlerType, guardHandlerType, mutateHandlerType:
+		registrations, bridges := requestHandlers, requestBridges
+		if h.type_ == guardHandlerType {
+			registrations, bridges = guardHandlers, guardBridges
+		} else if h.type_ == mutateHandlerType {
+			registrations, bridges = mutateHandlers, mutateBridges
+		}
+		handlers, ok := registrations[clientKey]
 		if !ok {
 			break
 		}
 		delete(handlers, h.id)
 		if len(handlers) == 0 {
-			C.spore_client_unregister_handler(c, requestBridges[clientKey])
-			delete(requestHandlers, clientKey)
-			delete(requestBridges, clientKey)
+			C.spore_client_unregister_handler(c, bridges[clientKey])
+			delete(registrations, clientKey)
+			delete(bridges, clientKey)
 		}
 	case responseHandlerType:
 		handlers, ok := responseHandlers[clientKey]
@@ -451,6 +500,8 @@ func clearClientHandlers(c *Client) {
 	defer handlersMu.Unlock()
 	clientKey := key(c)
 	delete(requestHandlers, clientKey)
+	delete(guardHandlers, clientKey)
+	delete(mutateHandlers, clientKey)
 	delete(responseHandlers, clientKey)
 	delete(streamHandlers, clientKey)
 	delete(streamOpenHandlers, clientKey)
@@ -460,6 +511,8 @@ func clearClientHandlers(c *Client) {
 	delete(parseErrorHandlers, clientKey)
 	delete(readyHandlers, clientKey)
 	delete(requestBridges, clientKey)
+	delete(guardBridges, clientKey)
+	delete(mutateBridges, clientKey)
 	delete(responseBridges, clientKey)
 	delete(streamBridges, clientKey)
 	delete(streamOpenBridges, clientKey)

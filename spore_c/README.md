@@ -93,6 +93,16 @@ static void on_request(spore_client_t *c, const spore_request_t *r)
 }
 ```
 
+## Guard checks
+
+Register `spore_client_register_guard_handler`. Use the normal response helpers
+to reply on the check's handle with `allowed=true` or `allowed=false`.
+
+## Mutate requests
+
+Register `spore_client_register_mutate_handler` and reply with only the
+arguments to add or replace.
+
 ## Publish
 
 Publish only to a topic your node declares.
@@ -188,12 +198,13 @@ else
 send_watch(c, spore_watch_detach_create("watch-1"));
 ```
 
-Attach replies are ordinary responses. `detach` asks to stop; `end` confirms
-the watch is over and can include a final event.
+Match the attach reply by handle in `on_response`; a successful send is not
+acceptance. After `ok`, `detach` asks the provider to stop. `end` confirms it.
 
 ## Watchee: accept, emit, end
 
-Declare the capability under `watches` in the provider's manifest.
+Declare the watch under `watches` and grant the caller access by fully
+qualified name. The provider must already be connected.
 
 ```c
 static void on_watch_attach(spore_client_t *c, const spore_watch_t *attach)
@@ -230,7 +241,8 @@ spore_client_register_watch_attach_handler(c, on_watch_attach);
 spore_client_register_watch_detach_handler(c, on_watch_detach);
 ```
 
-The provider can also send `end` without a detach, for example with a `fired` flag.
+Read the caller with `spore_watch_get_arg(attach, "cast")`. The provider can
+also send `end` without a detach, for example with a `fired` flag.
 
 ## Stream a response
 

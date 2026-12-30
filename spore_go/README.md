@@ -84,6 +84,15 @@ c.OnRequest(func(r *request.Request) {
 })
 ```
 
+## Guard checks
+
+Register `OnGuard` and reply with
+`c.SendResponse(r.Response().WithArg("allowed", "true"))` (or `"false"`).
+
+## Mutate requests
+
+Register `OnMutate` and reply with only the arguments to add or replace.
+
 ## Publish
 
 Publish only to a topic your node declares.
@@ -147,12 +156,13 @@ if err := c.SendWatch(watch.Detach("watch-1")); err != nil {
 }
 ```
 
-Attach replies are ordinary responses. `detach` asks to stop; `end` confirms
-the watch is over and can include a final event.
+Match the attach reply by handle in `OnResponse`; a successful send is not
+acceptance. After `ok`, `Detach` asks the provider to stop. `OnWatchEnd` confirms it.
 
 ## Watchee: accept, emit, end
 
-Declare the capability under `watches` in the provider's manifest.
+Declare the watch under `watches` and grant the caller access by fully
+qualified name. The provider must already be connected.
 
 ```go
 c.OnWatchAttach(func(attach *watch.Frame) {
@@ -182,7 +192,8 @@ c.OnWatchDetach(func(detach *watch.Frame) {
 })
 ```
 
-The provider can also send `end` without a detach, for example with a `fired` flag.
+Read the caller with `attach.Arg("cast")`. The provider can also send `End`
+without a detach, for example with a `fired` flag.
 
 ## Stream a response
 
