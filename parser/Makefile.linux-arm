@@ -9,7 +9,7 @@ SRCS  := $(wildcard source/*.cpp)
 CXX   ?= c++
 AR    ?= ar
 
-CXXFLAGS_COMMON  := -std=c++17 -Iinclude -Isource
+CXXFLAGS_COMMON  := -std=c++17 -fPIC -Iinclude -Isource
 CXXFLAGS_RELEASE := $(CXXFLAGS_COMMON) -O2 -DNDEBUG
 CXXFLAGS_DEBUG   := $(CXXFLAGS_COMMON) -g -O0 -DDEBUG
 
@@ -22,6 +22,7 @@ THIS_MAKEFILE := $(lastword $(MAKEFILE_LIST))
 
 release: $(DIST)/$(LIB)
 debug:   $(DIST)/$(LIB_D)
+$(RELEASE_OBJS) $(DEBUG_OBJS): $(THIS_MAKEFILE)
 
 $(DIST)/$(LIB): $(RELEASE_OBJS) | $(DIST)
 	$(AR) rcs $@ $^

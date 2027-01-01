@@ -52,7 +52,8 @@ namespace spore
         if (!hMessage)
             return;
 
-        hMessage->message.clearStreamFields();
+        message = raw;
+        hMessage->message = {};
         if (parseStreamChunk(message, hMessage) || parseStreamClose(message, hMessage))
             return;
 
@@ -349,12 +350,119 @@ namespace spore
         }
     }
 
+    bool parser::parseWatchHeader(spore_message_t* hMessage, const std::vector<token_t>& tokens)
+    {
+        if (tokens.size() < 2 || tokens[0].literal || tokens[1].literal ||
+            tokens[0].value != "watch")
+            return false;
+
+        const auto& verb = tokens[1].value;
+        if (verb == "attach")
+            type = SPORE_PARSER_TYPE_WATCH_ATTACH;
+        else if (verb == "emit")
+            type = SPORE_PARSER_TYPE_WATCH_EMIT;
+        else if (verb == "detach")
+            type = SPORE_PARSER_TYPE_WATCH_DETACH;
+        else if (verb == "end")
+            type = SPORE_PARSER_TYPE_WATCH_END;
+        else
+            return false;
+
+        const bool attach = type == SPORE_PARSER_TYPE_WATCH_ATTACH;
+        if (tokens.size() < (attach ? 4u : 3u) ||
+            (type == SPORE_PARSER_TYPE_WATCH_DETACH && tokens.size() != 3))
+        {
+            props.malformedWatchFrame = true;
+            return true;
+        }
+
+        constexpr auto reserved = " \t\r\n\v\f:<>|";
+        if (attach)
+        {
+            const auto& cap = tokens[2];
+            if (cap.type != token_t::type_t::NONE || cap.literal ||
+                cap.value.find_first_of(reserved) != std::string::npos)
+                props.malformedWatchFrame = true;
+            else
+                hMessage->message.setCapability(cap.value);
+        }
+
+        const auto& handle = attach ? tokens.back() : tokens[2];
+        if (handle.type != token_t::type_t::HANDLE || handle.literal || handle.value.size() == 1 ||
+            handle.value.find_first_of(reserved) != std::string::npos)
+            props.malformedWatchFrame = true;
+        else
+            hMessage->message.setHandle(std::string_view(handle.value).substr(1));
+        return true;
+    }
+
+    bool parser::parseGuardHeader(spore_message_t* hMessage, const std::vector<token_t>& tokens)
+    {
+        if (tokens.size() < 2 || tokens[0].literal || tokens[1].literal ||
+            tokens[0].value != "guard" || tokens[1].value != "check")
+            return false;
+
+        type = SPORE_PARSER_TYPE_GUARD_CHECK;
+        if (tokens.size() < 4)
+        {
+            props.malformedGuardFrame = true;
+            return true;
+        }
+
+        constexpr auto reserved = " \t\r\n\v\f:<>|";
+        const auto& cap = tokens[2];
+        const auto& handle = tokens.back();
+        if (cap.type != token_t::type_t::NONE || cap.literal ||
+            cap.value.find_first_of(reserved) != std::string::npos ||
+            handle.type != token_t::type_t::HANDLE || handle.literal || handle.value.size() == 1 ||
+            handle.value.find_first_of(reserved) != std::string::npos)
+            props.malformedGuardFrame = true;
+        else
+        {
+            hMessage->message.setCapability(cap.value);
+            hMessage->message.setHandle(std::string_view(handle.value).substr(1));
+        }
+        return true;
+    }
+
+    bool parser::parseMutateHeader(spore_message_t* hMessage, const std::vector<token_t>& tokens)
+    {
+        if (tokens.size() < 2 || tokens[0].literal || tokens[1].literal ||
+            tokens[0].value != "mutate" || tokens[1].value != "apply")
+            return false;
+
+        type = SPORE_PARSER_TYPE_MUTATE;
+        if (tokens.size() < 4)
+        {
+            props.malformedMutateFrame = true;
+            return true;
+        }
+
+        constexpr auto reserved = " \t\r\n\v\f:<>|";
+        const auto& cap = tokens[2];
+        const auto& handle = tokens.back();
+        if (cap.type != token_t::type_t::NONE || cap.literal ||
+            cap.value.find_first_of(reserved) != std::string::npos ||
+            handle.type != token_t::type_t::HANDLE || handle.literal || handle.value.size() == 1 ||
+            handle.value.find_first_of(reserved) != std::string::npos)
+            props.malformedMutateFrame = true;
+        else
+        {
+            hMessage->message.setCapability(cap.value);
+            hMessage->message.setHandle(std::string_view(handle.value).substr(1));
+        }
+        return true;
+    }
+
     void parser::build(spore_message_t* hMessage, const std::vector<token_t>& tokens)
     {
-        size_t i = 0;
-
-        for (const auto& t : tokens)
+        const bool watch = parseWatchHeader(hMessage, tokens);
+        const bool guard = !watch && parseGuardHeader(hMessage, tokens);
+        const bool mutate = !watch && !guard && parseMutateHeader(hMessage, tokens);
+        const size_t end = tokens.size() - (guard || mutate || type == SPORE_PARSER_TYPE_WATCH_ATTACH ? 1 : 0);
+        for (size_t i = watch || guard || mutate ? 3 : 0; i < end; ++i)
         {
+            const auto& t = tokens[i];
             if (i == 0)
             {
                 switch (t.type)
@@ -427,6 +535,21 @@ namespace spore
                         break;
                         case token_t::type_t::HANDLE:
                         {
+                            if (mutate)
+                            {
+                                props.malformedMutateFrame = true;
+                                break;
+                            }
+                            if (guard)
+                            {
+                                props.malformedGuardFrame = true;
+                                break;
+                            }
+                            if (watch)
+                            {
+                                props.malformedWatchFrame = true;
+                                break;
+                            }
                             std::string_view handle = t.value;
                             handle = handle.substr(1);
                             hMessage->message.setHandle(std::string(handle).c_str());
@@ -442,8 +565,6 @@ namespace spore
                     }
                 }
             }
-
-            i++;
         }
     }
 
@@ -472,6 +593,30 @@ namespace spore
             {
                 if (props.malformedStreamFrame)
                     error("Malformed", "invalid stream frame");
+            }
+            break;
+
+            case SPORE_PARSER_TYPE_WATCH_ATTACH:
+            case SPORE_PARSER_TYPE_WATCH_EMIT:
+            case SPORE_PARSER_TYPE_WATCH_DETACH:
+            case SPORE_PARSER_TYPE_WATCH_END:
+            {
+                if (props.malformedWatchFrame || raw.find('\0') != std::string::npos)
+                    error("Malformed", "invalid watch frame");
+            }
+            break;
+
+            case SPORE_PARSER_TYPE_GUARD_CHECK:
+            {
+                if (props.malformedGuardFrame || raw.find('\0') != std::string::npos)
+                    error("Malformed", "invalid guard check");
+            }
+            break;
+
+            case SPORE_PARSER_TYPE_MUTATE:
+            {
+                if (props.malformedMutateFrame || raw.find('\0') != std::string::npos)
+                    error("Malformed", "invalid mutation");
             }
             break;
 

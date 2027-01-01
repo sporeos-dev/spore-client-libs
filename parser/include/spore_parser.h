@@ -24,6 +24,12 @@ extern "C"
         SPORE_PARSER_TYPE_STREAM,
         SPORE_PARSER_TYPE_STREAM_OPEN,
         SPORE_PARSER_TYPE_STREAM_CLOSE,
+        SPORE_PARSER_TYPE_WATCH_ATTACH,
+        SPORE_PARSER_TYPE_WATCH_EMIT,
+        SPORE_PARSER_TYPE_WATCH_DETACH,
+        SPORE_PARSER_TYPE_WATCH_END,
+        SPORE_PARSER_TYPE_GUARD_CHECK,
+        SPORE_PARSER_TYPE_MUTATE,
     } spore_parser_type_t;
 
     typedef struct spore_parser_t spore_parser_t;
@@ -54,7 +60,14 @@ extern "C"
     const spore_arg_t* spore_message_get_args(spore_message_t* hMessage, size_t* pNum);
     const char** spore_message_get_flags(spore_message_t* hMessage, size_t* pNum);
 
-    // parse
+    // Parse one frame, replacing the contents of hMessage.
+    // watch attach <capability> [args/flags] ~handle
+    // watch emit ~handle [args/flags]
+    // watch detach ~handle
+    // watch end ~handle [args/flags]
+    // An attach acknowledgement (~handle:capability ok ...) is a RESPONSE.
+    // guard check <capability> [args/flags] ~handle
+    // mutate apply <capability> [args/flags] ~handle
     void spore_parse(spore_parser_t* hParser,
                      const char* pRaw,
                      size_t sz,

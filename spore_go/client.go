@@ -163,6 +163,37 @@ func (c *Client) OnRequest(fn func(*request.Request)) *Handler {
 	return &Handler{h: h}
 }
 
+// OnGuard receives guard checks. Reply with an ordinary response carrying allowed=true or allowed=false.
+// The request is borrowed and is only valid during the callback.
+func (c *Client) OnGuard(fn func(*request.Request)) *Handler {
+	if fn == nil {
+		return nil
+	}
+	h := sporec.ClientOnGuard(c.h, func(_ *sporec.Client, r *sporec.Request) {
+		fn(request.FromC(r))
+	})
+	runtime.KeepAlive(c)
+	if h == nil {
+		return nil
+	}
+	return &Handler{h: h}
+}
+
+// OnMutate receives a borrowed request. Reply with the arguments to add or replace.
+func (c *Client) OnMutate(fn func(*request.Request)) *Handler {
+	if fn == nil {
+		return nil
+	}
+	h := sporec.ClientOnMutate(c.h, func(_ *sporec.Client, r *sporec.Request) {
+		fn(request.FromC(r))
+	})
+	runtime.KeepAlive(c)
+	if h == nil {
+		return nil
+	}
+	return &Handler{h: h}
+}
+
 func (c *Client) OnResponse(fn func(*response.Response, *response.ResponseError)) *Handler {
 	h := sporec.ClientOnResponse(c.h, func(_ *sporec.Client, r *sporec.Response, e *sporec.ResponseError) {
 		var resp *response.Response

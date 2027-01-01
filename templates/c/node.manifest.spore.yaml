@@ -1,0 +1,25 @@
+id: com.example.template.c
+name: C Starter
+description: A minimal C node with a persisted greeting.
+schema: SPORE/v0d3
+app: ./spore-template-c
+launch: manual
+
+api:
+  - name: hello
+    description: Return the node's greeting.
+    risk: benign
+    usage:
+      - com.example.template.c.hello
+    outputs:
+      - name: text
+        type: string
+        description: The greeting.
+
+permissions:
+  - name: dev.sporeos.SPORE.state.retrieve
+    reasons:
+      - Load the greeting at startup.
+  - name: dev.sporeos.SPORE.state.persist
+    reasons:
+      - Save a default greeting on first run.
