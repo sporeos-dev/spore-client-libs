@@ -1,18 +1,33 @@
 # Spore Dart
 
-Standalone client for Dart CLI programs and Flutter apps. The native build
-hook currently supports macOS. The client reuses the shared Spore C client
-and parser.
+Standalone client for Dart CLI programs and Flutter desktop apps on Linux,
+macOS, and Windows. The client reuses the shared Spore C client and parser.
+Mobile and web targets are not supported.
 
 ## Try it
 
-With the macOS native toolchain and Dart SDK installed, run from this directory:
+Install Dart 3.14.4 or newer and a native C++17 toolchain (Clang on Linux,
+Xcode command-line tools on macOS, or the Visual Studio C++ build tools and
+Windows SDK on Windows). Run from this directory:
 
 ```sh
 dart pub get
 dart run example/serialize_request.dart
-dart test
 ```
+
+Run `dart test` on Linux or macOS. On Windows, run
+`dart test test/ai_wrapper_test.dart`; the live-client tests require Dart's
+Unix-domain socket server, which is not available on Windows.
+
+For a deployable CLI bundle that includes the native asset:
+
+```sh
+dart build cli -t example/serialize_request.dart -o build/serialize_request
+```
+
+Run the executable in `build/serialize_request/bundle/bin/` and keep the
+adjacent `bundle/lib/` directory with it. `dart compile exe` does not bundle
+the native asset.
 
 From a Dart or Flutter app in a neighboring directory, add a path dependency
 (adjust the path for your checkout):
@@ -140,10 +155,10 @@ The generated Dart bindings target only the private
 message handles through that header. The wrapper copies borrowed callback
 data before handing it to Dart and waits for native work to stop before
 releasing the callback. The [build hook](hook/build.dart) compiles the C
-client and parser into a static archive, then links it into a
-single native asset named `spore_dart_wrapper`. Dart and Flutter's standard
-macOS tooling load that asset as a dynamic library; there is no separate Spore
-C or parser library to install. This is not a fully statically linked app.
+client and parser into private static archives, then links them into a single
+native asset named `spore_dart_wrapper`. Dart and Flutter load that asset as a
+dynamic library; there is no separate Spore C or parser library to install.
+This is not a fully statically linked app.
 
 Regenerate bindings after changing the wrapper header:
 
