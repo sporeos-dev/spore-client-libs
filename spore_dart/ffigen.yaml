@@ -1,0 +1,14 @@
+name: SporeDartBindings
+description: Private native ABI for spore_dart.
+output: lib/src/bindings_generated.dart
+language: c
+headers:
+  entry-points:
+    - src/spore_dart_wrapper.h
+  include-directives:
+    - '**/spore_dart_wrapper.h'
+functions:
+  include:
+    - 'spore_dart_.*'
+ffi-native:
+  asset-id: package:spore_dart/src/bindings_generated.dart

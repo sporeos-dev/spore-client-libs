@@ -104,6 +104,10 @@ extern "C"
     spore_client_t* spore_client_create(const char* pNodeId);
     void spore_client_destroy(spore_client_t* hClient);
     void spore_client_connect(spore_client_t* hClient);
+    // Connect to an explicit Unix socket path. NULL uses the platform default.
+    void spore_client_connect_at(spore_client_t* hClient, const char* pSocketPath);
+    // Wakes socket I/O but does not wait for callbacks. Wait for listen to return
+    // before destroying the client or registering handlers for a new listener.
     void spore_client_disconnect(spore_client_t* hClient);
     bool spore_client_is_connected(spore_client_t* hClient);
 
@@ -164,6 +168,9 @@ extern "C"
 
     // raw wire send
     void spore_client_send_raw(spore_client_t* hClient, const char* pData, size_t sz);
+    // Like send_raw, but returns a result for this call instead of writing shared error state.
+    spore_stream_result_t spore_client_send_raw_checked(spore_client_t* hClient,
+                                                       const char* pData, size_t sz);
 
     // Stream results belong to the individual operation, not the client's shared error state.
     // Views may contain empty text; nonempty views require data. NUL is not allowed.

@@ -20,6 +20,7 @@ Client libraries for building Spore OS nodes.
 | `spore_c/` | C | [C quick reference](spore_c/README.md) |
 | `spore_cpp/` | C++17 | [C++ quick reference](spore_cpp/README.md) |
 | `spore_go/` | Go | [Go quick reference](spore_go/README.md) |
+| `spore_dart/` | Dart | [Dart client (macOS)](spore_dart/README.md) |
 
 Copy a [C starter](templates/c/) or [Go starter](templates/go/) to build a new node.
 

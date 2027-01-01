@@ -8,6 +8,7 @@
 #include "spore_c.h"
 #include <atomic>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -37,7 +38,7 @@ namespace spore
         std::string_view getErrorCode() const;
         std::string_view getErrorWhat() const;
 
-        void connect();
+        void connect(const char* path = nullptr);
         void disconnect();
 
         spore_handler_t* registerRequestHandler(spore_request_fn fn);
@@ -70,22 +71,33 @@ namespace spore
         spore_client_t* self = nullptr;  // back-pointer set by spore_client_create
 
     private:
+        struct Connection
+        {
+            ~Connection();
+            void shutdown();
+
+            socket_t fd = kInvalidSocket;
+            std::mutex writeMu;
+            bool listening = false;  // Protected by connectionMu.
+        };
+
+        void clearError();
         void error(std::string_view code, std::string_view what);
-        void handshake();
+        bool handshake(socket_t fd);
+        static spore_stream_result_t sendOn(Connection& conn, const char* data, size_t len);
         void writeRaw(const char* data, size_t len);  // mutex-protected socket write
         static std::string defaultSocketPath();
 
         std::string nodeId;
-        socket_t socketFd = kInvalidSocket;
+        std::mutex connectionMu;
+        std::shared_ptr<Connection> connection;
         std::atomic<bool> connected{ false };
         std::atomic<int> nextId{ 0 };
+        mutable std::mutex errorMu;
         std::string errorCode;
         std::string errorWhat;
 
-        std::mutex writeMu;
-
         spore_ready_fn readyFn = nullptr;
-        std::thread readyThread;
 
         struct Waiter
         {

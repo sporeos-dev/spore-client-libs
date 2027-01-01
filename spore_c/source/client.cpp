@@ -33,6 +33,21 @@
 
 namespace spore
 {
+    Client::Connection::~Connection()
+    {
+        if (fd != kInvalidSocket)
+            SPORE_CLOSE(fd);
+    }
+
+    void Client::Connection::shutdown()
+    {
+#if defined(_WIN32)
+        ::shutdown(fd, SD_BOTH);
+#else
+        ::shutdown(fd, SHUT_RDWR);
+#endif
+    }
+
     Client::Client(std::string_view id) : nodeId(id)
     {
     }
@@ -53,23 +68,38 @@ namespace spore
         for (auto* h : parseErrorHandlers) delete h;
     }
 
+    void Client::clearError()
+    {
+        std::lock_guard<std::mutex> lk(errorMu);
+        errorCode.clear();
+        errorWhat.clear();
+    }
+
     void Client::error(std::string_view code, std::string_view what)
     {
+        std::lock_guard<std::mutex> lk(errorMu);
         errorCode = code;
         errorWhat = what;
     }
 
     bool Client::hasError() const
     {
+        std::lock_guard<std::mutex> lk(errorMu);
         return !errorCode.empty();
     }
     std::string_view Client::getErrorCode() const
     {
-        return errorCode;
+        thread_local std::string snapshot;
+        std::lock_guard<std::mutex> lk(errorMu);
+        snapshot = errorCode;
+        return snapshot;
     }
     std::string_view Client::getErrorWhat() const
     {
-        return errorWhat;
+        thread_local std::string snapshot;
+        std::lock_guard<std::mutex> lk(errorMu);
+        snapshot = errorWhat;
+        return snapshot;
     }
     bool Client::isConnected() const
     {
@@ -92,69 +122,82 @@ namespace spore
 #endif
     }
 
-    void Client::connect()
+    void Client::connect(const char* socketPath)
     {
-        errorCode.clear();
-        errorWhat.clear();
+        std::lock_guard<std::mutex> lk(connectionMu);
+        clearError();
+        if (connection)
+        {
+            error("AlreadyConnected", "client is already connected");
+            return;
+        }
 
-        std::string path = defaultSocketPath();
+        const std::string path = socketPath ? socketPath : defaultSocketPath();
+        struct sockaddr_un addr{};
+        if (path.empty() || path.size() >= sizeof(addr.sun_path))
+        {
+            error("InvalidSocketPath", "socket path is empty or too long");
+            return;
+        }
 
 #if defined(_WIN32)
         WSADATA wsa;
         WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
 
-        socket_t fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        auto conn = std::make_shared<Connection>();
+        const auto fd = conn->fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
         if (fd == kInvalidSocket)
         {
             error("ConnectFailed", "failed to create socket");
             return;
         }
 
-        struct sockaddr_un addr{};
+#if defined(SO_NOSIGPIPE)
+        int noSigpipe = 1;
+        if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, sizeof(noSigpipe)) != 0)
+        {
+            error("ConnectFailed", "failed to configure socket");
+            return;
+        }
+#endif
+
         addr.sun_family = AF_UNIX;
         std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
 
         if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0)
         {
-            SPORE_CLOSE(fd);
             error("ConnectFailed", "failed to connect to daemon at " + path);
             return;
         }
 
-        socketFd = fd;
-        handshake();
-
-        if (hasError())
-        {
-            SPORE_CLOSE(socketFd);
-            socketFd = kInvalidSocket;
+        if (!handshake(fd))
             return;
-        }
 
+        connection = std::move(conn);
         connected = true;
     }
 
-    void Client::handshake()
+    bool Client::handshake(socket_t fd)
     {
         // Set 5 second read timeout (matches Go handshakeTimeout).
 #if defined(_WIN32)
         DWORD tv = 5000;
-        setsockopt(socketFd,
+        setsockopt(fd,
                    SOL_SOCKET,
                    SO_RCVTIMEO,
                    reinterpret_cast<const char*>(&tv),
                    sizeof(tv));
 #else
         struct timeval tv{ 5, 0 };
-        setsockopt(socketFd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 #endif
 
         std::string msg = nodeId + "\n";
-        if (SPORE_WRITE(socketFd, msg.c_str(), msg.size()) < 0)
+        if (SPORE_WRITE(fd, msg.c_str(), msg.size()) < 0)
         {
             error("HandshakeFailed", "failed to send node id");
-            return;
+            return false;
         }
 
         // Read until newline, up to 63 bytes.
@@ -162,11 +205,11 @@ namespace spore
         size_t pos = 0;
         while (pos < sizeof(buf) - 1)
         {
-            auto n = SPORE_READ(socketFd, buf + pos, 1);
+            auto n = SPORE_READ(fd, buf + pos, 1);
             if (n <= 0)
             {
                 error("HandshakeFailed", "no response from daemon");
-                return;
+                return false;
             }
             if (buf[pos] == '\n')
                 break;
@@ -176,14 +219,14 @@ namespace spore
         // Clear timeout.
 #if defined(_WIN32)
         tv = 0;
-        setsockopt(socketFd,
+        setsockopt(fd,
                    SOL_SOCKET,
                    SO_RCVTIMEO,
                    reinterpret_cast<const char*>(&tv),
                    sizeof(tv));
 #else
         tv = { 0, 0 };
-        setsockopt(socketFd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 #endif
 
         std::string response(buf);
@@ -191,22 +234,25 @@ namespace spore
             response.pop_back();
 
         if (response != "OK")
+        {
             error("HandshakeFailed", response);
+            return false;
+        }
+        return true;
     }
 
     void Client::disconnect()
     {
-        errorCode.clear();
-        errorWhat.clear();
-        std::lock_guard<std::mutex> lk(writeMu);
-        if (!connected && socketFd == kInvalidSocket)
-            return;
-        if (socketFd != kInvalidSocket)
+        std::shared_ptr<Connection> conn;
         {
-            SPORE_CLOSE(socketFd);
-            socketFd = kInvalidSocket;
+            std::lock_guard<std::mutex> lk(connectionMu);
+            clearError();
+            conn = std::move(connection);
+            connected = false;
         }
-        connected = false;
+        // Wake in-flight I/O before the last owner closes the descriptor.
+        if (conn)
+            conn->shutdown();
     }
 
     // --- Handler registration ---
@@ -412,28 +458,35 @@ namespace spore
 
     spore_stream_result_t Client::sendRawChecked(const char* data, size_t len)
     {
-        std::lock_guard<std::mutex> lk(writeMu);
-        if (!connected || socketFd == kInvalidSocket)
-            return SPORE_STREAM_NOT_CONNECTED;
+        std::shared_ptr<Connection> conn;
+        {
+            std::lock_guard<std::mutex> lk(connectionMu);
+            conn = connection;
+        }
+        return conn ? sendOn(*conn, data, len) : SPORE_STREAM_NOT_CONNECTED;
+    }
+
+    spore_stream_result_t Client::sendOn(Connection& conn, const char* data, size_t len)
+    {
+        std::lock_guard<std::mutex> lk(conn.writeMu);
         const bool needsNewline = len == 0 || data[len - 1] != '\n';
         while (len > 0)
         {
             const auto count = static_cast<int>((std::min)(len, static_cast<size_t>(INT_MAX)));
-            auto n = SPORE_WRITE(socketFd, data, count);
+            auto n = SPORE_WRITE(conn.fd, data, count);
             if (n <= 0)
                 return SPORE_STREAM_SEND_FAILED;
             data += n;
             len -= n;
         }
-        if (needsNewline && SPORE_WRITE(socketFd, "\n", 1) != 1)
+        if (needsNewline && SPORE_WRITE(conn.fd, "\n", 1) != 1)
             return SPORE_STREAM_SEND_FAILED;
         return SPORE_STREAM_OK;
     }
 
     void Client::send(const spore_request_t* hRequest)
     {
-        errorCode.clear();
-        errorWhat.clear();
+        clearError();
         if (!connected)
         {
             error("NotConnected", "client is not connected");
@@ -452,8 +505,7 @@ namespace spore
 
     void Client::sendResponse(const spore_response_t* hResponse)
     {
-        errorCode.clear();
-        errorWhat.clear();
+        clearError();
         if (!connected)
         {
             error("NotConnected", "client is not connected");
@@ -472,8 +524,7 @@ namespace spore
 
     void Client::sendResponseError(const spore_response_error_t* hError)
     {
-        errorCode.clear();
-        errorWhat.clear();
+        clearError();
         if (!connected)
         {
             error("NotConnected", "client is not connected");
@@ -492,8 +543,7 @@ namespace spore
 
     void Client::sendWitness(const spore_witness_t* hWitness)
     {
-        errorCode.clear();
-        errorWhat.clear();
+        clearError();
         if (!connected)
         {
             error("NotConnected", "client is not connected");
@@ -512,8 +562,7 @@ namespace spore
 
     void Client::sendPublish(const spore_publish_t* hPublish)
     {
-        errorCode.clear();
-        errorWhat.clear();
+        clearError();
         if (!connected)
         {
             error("NotConnected", "client is not connected");
@@ -532,6 +581,7 @@ namespace spore
 
     void Client::setReadyHandler(spore_ready_fn fn)
     {
+        std::lock_guard<std::mutex> lk(connectionMu);
         readyFn = fn;
     }
 
@@ -549,24 +599,36 @@ namespace spore
 
     void Client::listen()
     {
-        errorCode.clear();
-        errorWhat.clear();
-        if (!connected)
+        std::shared_ptr<Connection> conn;
+        spore_ready_fn onReady;
         {
-            error("NotConnected", "client is not connected");
-            return;
+            std::lock_guard<std::mutex> lk(connectionMu);
+            clearError();
+            conn = connection;
+            if (!conn)
+            {
+                error("NotConnected", "client is not connected");
+                return;
+            }
+            if (conn->listening)
+            {
+                error("AlreadyListening", "client already has a listener");
+                return;
+            }
+            conn->listening = true;
+            onReady = readyFn;
         }
 
-        readyThread = std::thread([this] {
-            if (readyFn && !readyFn(self))
+        std::thread readyThread([this, &conn, onReady] {
+            if (onReady && !onReady(self))
             {
                 spore_witness_t w;
                 w.witness.setBody("ready handler failed, READY not sent");
                 w.witness.serialize();
-                writeRaw(w.witness.getSerialized(), std::strlen(w.witness.getSerialized()));
+                sendOn(*conn, w.witness.getSerialized(), std::strlen(w.witness.getSerialized()));
                 return;
             }
-            writeRaw("READY", 5);
+            sendOn(*conn, "READY", 5);
         });
 
         std::string buf;
@@ -578,7 +640,7 @@ namespace spore
 
         while (true)
         {
-            auto n = SPORE_READ(socketFd, tmp, sizeof(tmp));
+            auto n = SPORE_READ(conn->fd, tmp, sizeof(tmp));
             if (n <= 0)
                 break;
 
@@ -828,6 +890,15 @@ namespace spore
 
         spore_message_destroy(msg);
         spore_parser_destroy(parser);
+        {
+            std::lock_guard<std::mutex> lk(connectionMu);
+            if (connection == conn)
+            {
+                connection.reset();
+                connected = false;
+            }
+        }
+        conn->shutdown();
         readyThread.join();
     }
 

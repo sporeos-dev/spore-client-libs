@@ -70,7 +70,8 @@ namespace
             client = spore_client_create("test.node");
             int fds[2];
             ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
-            client->client.socketFd = fds[0];
+            client->client.connection = std::make_shared<spore::Client::Connection>();
+            client->client.connection->fd = fds[0];
             client->client.connected = true;
             hubFd = fds[1];
         }

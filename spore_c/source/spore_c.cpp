@@ -99,9 +99,13 @@ void spore_client_destroy(spore_client_t* hClient)
 
 void spore_client_connect(spore_client_t* hClient)
 {
-    if (!hClient)
-        return;
-    hClient->client.connect();
+    spore_client_connect_at(hClient, nullptr);
+}
+
+void spore_client_connect_at(spore_client_t* hClient, const char* pSocketPath)
+{
+    if (hClient)
+        hClient->client.connect(pSocketPath);
 }
 
 void spore_client_disconnect(spore_client_t* hClient)
@@ -300,6 +304,14 @@ void spore_client_send_raw(spore_client_t* hClient, const char* pData, size_t sz
     if (!hClient || !pData)
         return;
     hClient->client.sendRaw(pData, sz);
+}
+
+spore_stream_result_t spore_client_send_raw_checked(spore_client_t* hClient,
+                                                    const char* pData, size_t sz)
+{
+    if (!hClient || !pData)
+        return SPORE_STREAM_INVALID_ARGUMENT;
+    return hClient->client.sendRawChecked(pData, sz);
 }
 
 // ============================================================
