@@ -1,36 +1,26 @@
 # Spore Dart
 
-Standalone client for Dart CLI programs and Flutter desktop apps on Linux,
-macOS, and Windows. The client reuses the shared Spore C client and parser.
-Mobile and web targets are not supported.
+Use Spore from Dart command-line programs and Flutter desktop apps on Linux,
+macOS, and Windows. Mobile and web are not supported.
 
-## Try it
+## Create a project
 
-Install Dart 3.14.4 or newer and a native C++17 toolchain (Clang on Linux,
-Xcode command-line tools on macOS, or the Visual Studio C++ build tools and
-Windows SDK on Windows). Run from this directory:
+Install Dart 3.14.4 or newer, Flutter 3.50.4 or newer for the Flutter example,
+and a C++17 toolchain (Clang on Linux, Xcode command-line tools on macOS, or
+Visual Studio C++ build tools and the Windows SDK on Windows). Flutter desktop
+also needs its platform build dependencies; on Linux these include CMake,
+Ninja, pkg-config, and GTK 3 development headers. Run `flutter doctor -v` to
+check your setup.
 
-```sh
-dart pub get
-dart run example/serialize_request.dart
-```
-
-Run `dart test` on Linux or macOS. On Windows, run
-`dart test test/ai_wrapper_test.dart`; the live-client tests require Dart's
-Unix-domain socket server, which is not available on Windows.
-
-For a deployable CLI bundle that includes the native asset:
+From the directory containing your `spore-client-libs` checkout, create either
+or both projects:
 
 ```sh
-dart build cli -t example/serialize_request.dart -o build/serialize_request
+dart create -t console spore_cli
+flutter create --platforms=linux,macos,windows spore_flutter
 ```
 
-Run the executable in `build/serialize_request/bundle/bin/` and keep the
-adjacent `bundle/lib/` directory with it. `dart compile exe` does not bundle
-the native asset.
-
-From a Dart or Flutter app in a neighboring directory, add a path dependency
-(adjust the path for your checkout):
+In each project's `pubspec.yaml`, add:
 
 ```yaml
 dependencies:
@@ -38,83 +28,191 @@ dependencies:
     path: ../spore-client-libs/spore_dart
 ```
 
-No Flutter project or plugin registration is required. The package must stay
-in its repository checkout: the build hook uses the sibling C and parser
-sources.
-
-## Run a node
-
-With the hub running and a node ID and capability registered for your
-executable, run the [echo example](example/echo_node.dart):
+Keep any existing dependencies in that section. Adjust the path if your
+checkout is elsewhere, then fetch dependencies:
 
 ```sh
-dart run example/echo_node.dart YOUR_NODE_ID YOUR_ECHO_CAPABILITY
+(cd spore_cli && dart pub get)
+(cd spore_flutter && flutter pub get)
 ```
 
-When developing against a separate hub, `SporeClient.connect` also accepts
-`socketPath`; the default is the normal installed hub socket. This does not
-bypass the hub's node registration or verification.
+Keep `spore_dart` in its repository checkout: its build hook needs the sibling
+C client and parser sources. No Flutter plugin registration is needed.
+
+## Before connecting
+
+Start the Spore hub and install a [node manifest](https://github.com/sporeos-dev/spore-os-protocol/blob/main/versions/v0d3/MANIFEST.md)
+for each application:
+
+```sh
+spore SPORE.node.install path=/absolute/path/to/your.manifest.spore.yaml
+```
+
+The examples use `com.example.spore_cli` and `com.example.spore_flutter`;
+replace these IDs with your installed node IDs if different. Set the
+manifest's `app` to the executable being run and request this permission:
+
+```yaml
+permissions:
+  - name: dev.sporeos.SPORE.node.path
+    reasons:
+      - Look up this node's executable path.
+```
+
+Approve the permission during installation. The hub verifies the node during
+connection; changing `socketPath` does not bypass registration or
+verification. For `dart run` or `flutter run`, configure the manifest for
+the actual runtime executable and the trust appropriate to your setup.
+
+Both examples ask the hub for their own installed node's executable path.
+`call` matches the final response or rejection by handle. Use a fresh handle
+for every request, including after a timeout.
+
+## Command line
+
+Replace `spore_cli/bin/spore_cli.dart` with:
 
 ```dart
-final client = await SporeClient.connect(
-  'com.example.node',
-  onSetup: (client) async {
-    // Register incoming event handlers or await setup replies here.
-    // The shared client sends READY after this callback returns successfully.
-  },
-);
-try {
-  final reply = await client.call('echo.say', handle: 'echo-1',
-    arguments: {'text': 'hello'});
-  print(reply.arguments['text']);
-} finally {
-  await client.close();
+import 'dart:io';
+
+import 'package:spore_dart/spore_dart.dart';
+
+Future<void> main() async {
+  const nodeId = 'com.example.spore_cli';
+  SporeClient? client;
+
+  try {
+    client = await SporeClient.connect(nodeId);
+    final response = await client.call(
+      'dev.sporeos.SPORE.node.path',
+      handle: 'path-1',
+      arguments: {'node': nodeId},
+    );
+    if (response.kind == SporeEventKind.rejection) {
+      stderr.writeln('Request rejected: ${response.code}: ${response.message}');
+      exitCode = 1;
+    } else {
+      print('Node executable: ${response.arguments['path']}');
+    }
+  } catch (error) {
+    stderr.writeln('Spore request failed: $error');
+    exitCode = 1;
+  } finally {
+    await client?.close();
+  }
 }
 ```
 
-`events` is a broadcast stream of Dart-owned messages. Subscribe in `onSetup`
-if you need the earliest events. `sendRequest` only sends; `call` waits for
-the final matching response or rejection. Use a fresh handle for each
-request so a late reply cannot be mistaken for a newer call. Stream opens, chunks, and field closes are delivered
-separately from the final response.
+Run it from `spore_cli` with `dart run`. To use a non-default hub socket,
+pass `socketPath: '/path/to/spore.sock'` to `SporeClient.connect`.
 
-Use `reply` or `reject` for incoming requests, guard checks, mutations, and
-watch attaches. `publish`, `witness`, and `watchAttach`/`watchDetach`/
-`watchEmit`/`watchEnd` send those frame types. A successful watch attach send
-is not acceptance; match the ordinary reply by handle. To stream a reply,
-call `openStream`, send `chunk` values, `closeField` for each declared field,
-and `complete` (or `fail` for a terminal error).
+## Flutter
 
-Use `await client.close()` to stop the listener and release its resources.
-`client.done` also completes when the peer disconnects; create a new
-`SporeClient` to reconnect. Close the client before shutting down its Dart
-isolate.
-
-## Use from Flutter
-
-Keep one client at the app root. The root opens and closes it; widgets that
-listen to `client.events` own and cancel their subscriptions. For a short
-widget chain, constructor injection is simplest:
+Replace `spore_flutter/lib/main.dart` with:
 
 ```dart
-class EchoPage extends StatelessWidget {
-  const EchoPage({super.key, required this.client});
+import 'dart:async';
 
-  final SporeClient client;
+import 'package:material_ui/material_ui.dart';
+import 'package:spore_dart/spore_dart.dart';
+
+void main() => runApp(const SporeApp());
+
+class SporeApp extends StatefulWidget {
+  const SporeApp({super.key});
 
   @override
-  Widget build(BuildContext context) => StreamBuilder<SporeEvent>(
-    stream: client.events,
-    builder: (context, snapshot) => Text(snapshot.data?.raw ?? 'Waiting'),
-  );
+  State<SporeApp> createState() => _SporeAppState();
 }
 
-// In the root's build method, once the client is ready:
-// EchoPage(client: client)
+class _SporeAppState extends State<SporeApp> {
+  static const nodeId = 'com.example.spore_flutter';
+  SporeClient? _client;
+  String _status = 'Connecting...';
+  bool _busy = false;
+  int _nextHandle = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _connect();
+  }
+
+  Future<void> _connect() async {
+    try {
+      final client = await SporeClient.connect(nodeId);
+      if (!mounted) {
+        await client.close();
+        return;
+      }
+      setState(() {
+        _client = client;
+        _status = 'Connected';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _status = 'Connection failed: $error');
+    }
+  }
+
+  Future<void> _getNodePath() async {
+    final client = _client!;
+    setState(() => _busy = true);
+    try {
+      final response = await client.call(
+        'dev.sporeos.SPORE.node.path',
+        handle: 'path-${++_nextHandle}',
+        arguments: {'node': nodeId},
+      );
+      if (!mounted) return;
+      setState(() {
+        _status = response.kind == SporeEventKind.rejection
+            ? 'Request rejected: ${response.code}: ${response.message}'
+            : 'Node executable: ${response.arguments['path']}';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _status = 'Request failed: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    final client = _client;
+    if (client != null) unawaited(client.close());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    home: Scaffold(
+      appBar: AppBar(title: const Text('Spore example')),
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_status),
+            ElevatedButton(
+              onPressed: _client == null || _busy ? null : _getNodePath,
+              child: const Text('Get node path'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
 ```
 
-For deeper trees, use an `InheritedWidget`. Like `Theme.of(context)`, lookup
-depends on where the widget sits in the tree, not a global variable:
+Run `flutter run -d linux` from `spore_flutter` (or use `macos` or `windows`
+on that platform). The app owns one client and starts closing it when the
+root widget is disposed. If your app controls its shutdown, await
+`client.close()` before disposing the root for ordered cleanup.
+
+## Sharing a Flutter client
+
+For a small widget tree, pass the client through constructors. For a deeper
+tree, an `InheritedWidget` can make the same client available to descendants:
 
 ```dart
 class SporeScope extends InheritedWidget {
@@ -128,40 +226,16 @@ class SporeScope extends InheritedWidget {
 
   static SporeClient of(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<SporeScope>();
-    if (scope == null) {
-      throw StateError('No SporeScope above this widget');
-    }
+    if (scope == null) throw StateError('No SporeScope above this widget');
     return scope.client;
   }
 
   @override
   bool updateShouldNotify(SporeScope oldWidget) => client != oldWidget.client;
 }
-
-// At the root: SporeScope(client: client, child: const MyApp())
-// In a descendant's build method: EchoPage(client: SporeScope.of(context))
 ```
 
-The scope updates consumers if the client instance changes; it doesn't
-rebuild them for every Spore message. Use `StreamBuilder` (as above) or a
-separate subscription for messages. For ordered app shutdown, await
-`client.close()` before disposing the root. A Flutter `dispose` callback is
-synchronous, so use it only as a fallback to start cleanup if needed.
-
-## Native boundary
-
-The generated Dart bindings target only the private
-[wrapper header](src/spore_dart_wrapper.h). Do not pass `spore_c` client or
-message handles through that header. The wrapper copies borrowed callback
-data before handing it to Dart and waits for native work to stop before
-releasing the callback. The [build hook](hook/build.dart) compiles the C
-client and parser into private static archives, then links them into a single
-native asset named `spore_dart_wrapper`. Dart and Flutter load that asset as a
-dynamic library; there is no separate Spore C or parser library to install.
-This is not a fully statically linked app.
-
-Regenerate bindings after changing the wrapper header:
-
-```sh
-dart run ffigen --config ffigen.yaml
-```
+Once the root has connected, wrap the part of the tree that needs the client:
+`SporeScope(client: client, child: const MyApp())`. Descendant widgets can
+then get it with `SporeScope.of(context)` and make calls as above. The root
+still owns and closes the client; the scope only shares it.
